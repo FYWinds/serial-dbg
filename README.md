@@ -158,6 +158,54 @@ Some details that matter in practice:
 - In `pnpm dev`, the store is exposed as `window.__uart3dbg` so you can push
   synthetic lines (`__uart3dbg.append(['[INFO] test'])`) without a device.
 
+## Deployment
+
+`.github/workflows/deploy.yml` builds and publishes to GitHub Pages on every
+push to `main`. `pnpm build` runs `vue-tsc` first, so a type error fails the
+deploy instead of shipping a broken bundle.
+
+Pages is configured with `build_type: workflow`, which means the custom domain
+lives in the **repository settings, not in a `CNAME` file** — a `CNAME` in
+`public/` would just be published as a static file and ignored. To change it:
+
+```bash
+gh api -X PUT repos/<owner>/<repo>/pages -f cname=your.domain
+```
+
+### DNS
+
+For a subdomain, point a CNAME record at `<owner>.github.io` (not at the
+`185.199.x.x` addresses — those are only for apex domains):
+
+```
+sdbg   CNAME   fywinds.github.io
+```
+
+**HTTPS is not optional here.** The Web Serial API only exists in a secure
+context, so the site is useless over plain HTTP. GitHub issues a Let's Encrypt
+certificate automatically, but it can only do so once the DNS record resolves
+to GitHub directly. Behind a proxy (Cloudflare's orange cloud, for instance)
+the validation never completes.
+
+So on Cloudflare: create the record as **DNS only / grey cloud**, wait for the
+certificate (usually a few minutes), then enforce HTTPS:
+
+```bash
+gh api -X PUT repos/<owner>/<repo>/pages -f https_enforced=true
+```
+
+Proxying can be turned back on afterwards, with the Cloudflare SSL mode set to
+**Full (strict)**. Leaving it on *Flexible* would serve the page to browsers
+over HTTPS while talking to GitHub over HTTP — which works, but any redirect
+loop or mixed-content slip breaks the secure context the serial API depends on.
+Grey cloud is the boring, reliable choice.
+
+Check the current state with:
+
+```bash
+gh api repos/<owner>/<repo>/pages --jq '{cname, status, https_enforced}'
+```
+
 ## Layout
 
 ```
