@@ -4,6 +4,7 @@ import SignalPanel from './SignalPanel.vue'
 import { describePort } from '../serial/SerialConnection'
 import {
   BAUD_RATES,
+  RECONNECT_INTERVALS,
   type ConnectionState,
   type InputSignals,
   type OutputSignals,
@@ -12,6 +13,7 @@ import {
 
 const props = defineProps<{
   state: ConnectionState
+  detail: string
   config: PortConfig
   ports: SerialPort[]
   selectedIndex: number
@@ -19,6 +21,9 @@ const props = defineProps<{
   inputSignals: InputSignals
   supported: boolean
 }>()
+
+const autoReconnect = defineModel<boolean>('autoReconnect', { required: true })
+const reconnectInterval = defineModel<number>('reconnectInterval', { required: true })
 
 const emit = defineEmits<{
   connect: []
@@ -30,15 +35,19 @@ const emit = defineEmits<{
 }>()
 
 const connected = computed(() => props.state === 'connected')
+const retrying = computed(() => props.state === 'reconnecting')
 const busy = computed(
   () => props.state === 'connecting' || props.state === 'disconnecting',
 )
+/** While retrying, the primary action is to call it off. */
+const showStop = computed(() => connected.value || retrying.value)
 
 const STATE_LABEL: Record<ConnectionState, string> = {
   disconnected: 'Disconnected',
   connecting: 'Connecting…',
   connected: 'Connected',
   disconnecting: 'Closing…',
+  reconnecting: 'Reconnecting',
   error: 'Error',
 }
 
@@ -54,9 +63,10 @@ const portLabels = computed(() =>
       <span class="name">uart3dbg</span>
     </div>
 
-    <span class="status" :class="state">
+    <span class="status" :class="state" :title="detail">
       <span class="dot" />
-      {{ STATE_LABEL[state] }}
+      <span class="label">{{ STATE_LABEL[state] }}</span>
+      <span v-if="retrying && detail" class="detail">{{ detail }}</span>
     </span>
 
     <select
@@ -118,8 +128,23 @@ const portLabels = computed(() =>
       @break="emit('send-break')"
     />
 
+    <label class="auto" title="Reconnect automatically after the link drops">
+      <input v-model="autoReconnect" type="checkbox" />
+      Auto
+    </label>
+    <select
+      v-model.number="reconnectInterval"
+      class="interval"
+      :disabled="!autoReconnect"
+      title="How often to retry"
+    >
+      <option v-for="ms in RECONNECT_INTERVALS" :key="ms" :value="ms">
+        {{ ms / 1000 }}s
+      </option>
+    </select>
+
     <button
-      v-if="!connected"
+      v-if="!showStop"
       class="primary connect"
       :disabled="busy || !supported"
       @click="emit('connect')"
@@ -127,7 +152,7 @@ const portLabels = computed(() =>
       Connect
     </button>
     <button v-else class="danger connect" :disabled="busy" @click="emit('disconnect')">
-      Disconnect
+      {{ retrying ? 'Stop retrying' : 'Disconnect' }}
     </button>
   </header>
 </template>
@@ -162,12 +187,22 @@ const portLabels = computed(() =>
 
 .status {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 5px;
   font-size: 12px;
   color: var(--fg-dim);
   padding: 0 6px 0 2px;
   min-width: 108px;
+}
+
+.status .dot {
+  align-self: center;
+}
+
+.status .detail {
+  font-size: 10px;
+  color: var(--fg-faint);
+  white-space: nowrap;
 }
 
 .status .dot {
@@ -183,7 +218,8 @@ const portLabels = computed(() =>
 }
 
 .status.connecting .dot,
-.status.disconnecting .dot {
+.status.disconnecting .dot,
+.status.reconnecting .dot {
   background: var(--level-warn);
   animation: pulse 0.9s ease-in-out infinite;
 }
@@ -211,9 +247,30 @@ select {
   padding: 4px 6px;
 }
 
-.connect {
+.auto {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   margin-left: auto;
-  min-width: 96px;
+  font-size: 12px;
+  color: var(--fg-dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.auto input {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.interval {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 4px 4px;
+}
+
+.connect {
+  min-width: 106px;
   justify-content: center;
 }
 </style>

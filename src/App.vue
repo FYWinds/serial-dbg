@@ -20,6 +20,7 @@ import {
 } from './sync/rustpad'
 import {
   DEFAULT_PORT_CONFIG,
+  DEFAULT_RECONNECT,
   LINE_ENDING_BYTES,
   type ConnectionState,
   type InputSignals,
@@ -40,6 +41,8 @@ interface Prefs {
   syncUrl: string
   syncFormat: ExportFormat
   syncScope: 'visible' | 'all'
+  autoReconnect: boolean
+  reconnectInterval: number
 }
 
 function loadPrefs(): Partial<Prefs> {
@@ -76,6 +79,9 @@ const showLevel = ref(saved.showLevel ?? true)
 const echoSent = ref(saved.echoSent ?? true)
 
 const state = ref<ConnectionState>('disconnected')
+const stateDetail = ref('')
+const autoReconnect = ref(saved.autoReconnect ?? false)
+const reconnectInterval = ref(saved.reconnectInterval ?? DEFAULT_RECONNECT.intervalMs)
 const ports = ref<SerialPort[]>([])
 const selectedIndex = ref(-1)
 const rxBytes = ref(0)
@@ -91,6 +97,7 @@ const connection = new SerialConnection({
   onSystem: (message) => store.appendSystem(message),
   onState: (next, detail) => {
     state.value = next
+    stateDetail.value = detail ?? ''
     if (next === 'connected') connectedSince.value = Date.now()
     if (next === 'disconnected' || next === 'error') connectedSince.value = null
     banner.value = next === 'error' && detail ? detail : null
@@ -103,6 +110,16 @@ const connection = new SerialConnection({
 })
 
 const connected = computed(() => state.value === 'connected')
+
+// Push the retry policy down as soon as it changes, so toggling it mid-session
+// applies to the next drop rather than the next manual connect.
+watch(
+  [autoReconnect, reconnectInterval],
+  ([enabled, intervalMs]) => {
+    connection.setReconnect({ ...DEFAULT_RECONNECT, enabled, intervalMs })
+  },
+  { immediate: true },
+)
 
 const activeMatchId = computed<number | null>(() => {
   const ids = store.matchIds.value
@@ -314,7 +331,18 @@ function selectEntry(entry: LogEntry): void {
 // ── persistence & lifecycle ──────────────────────────────
 
 watch(
-  [config, outputSignals, showTime, showLevel, echoSent, syncUrl, syncFormat, syncScope],
+  [
+    config,
+    outputSignals,
+    showTime,
+    showLevel,
+    echoSent,
+    syncUrl,
+    syncFormat,
+    syncScope,
+    autoReconnect,
+    reconnectInterval,
+  ],
   () => {
     const prefs: Prefs = {
       config: { ...config },
@@ -325,6 +353,8 @@ watch(
       syncUrl: syncUrl.value,
       syncFormat: syncFormat.value,
       syncScope: syncScope.value,
+      autoReconnect: autoReconnect.value,
+      reconnectInterval: reconnectInterval.value,
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
   },
@@ -394,7 +424,10 @@ function formatBytes(n: number): string {
 <template>
   <div class="app">
     <ConnectionBar
+      v-model:auto-reconnect="autoReconnect"
+      v-model:reconnect-interval="reconnectInterval"
       :state="state"
+      :detail="stateDetail"
       :config="config"
       :ports="ports"
       :selected-index="selectedIndex"

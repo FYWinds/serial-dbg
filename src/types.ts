@@ -86,7 +86,24 @@ export type ConnectionState =
   | 'connecting'
   | 'connected'
   | 'disconnecting'
+  /** Waiting out the interval before the next automatic retry. */
+  | 'reconnecting'
   | 'error'
+
+export interface ReconnectOptions {
+  enabled: boolean
+  intervalMs: number
+  /** 0 means keep trying forever. */
+  maxAttempts: number
+}
+
+export const DEFAULT_RECONNECT: ReconnectOptions = {
+  enabled: false,
+  intervalMs: 5000,
+  maxAttempts: 0,
+}
+
+export const RECONNECT_INTERVALS = [2000, 5000, 10000, 30000]
 
 /** Line terminator appended to whatever we transmit. */
 export type LineEnding = 'crlf' | 'lf' | 'cr' | 'none'

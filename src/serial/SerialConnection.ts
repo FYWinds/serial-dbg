@@ -1,9 +1,11 @@
 import { LineSplitter } from './lineSplitter'
+import { DEFAULT_RECONNECT } from '../types'
 import type {
   ConnectionState,
   InputSignals,
   OutputSignals,
   PortConfig,
+  ReconnectOptions,
 } from '../types'
 
 export interface SerialEvents {
@@ -88,6 +90,16 @@ export class SerialConnection {
   /** Overridable so tests do not have to wait out the real deadline. */
   private giveUpAfterMs: number
 
+  /** Everything needed to re-establish the same link without asking the user. */
+  private lastConnection: {
+    port: SerialPort
+    config: PortConfig
+    signals: OutputSignals
+  } | null = null
+  private reconnectOptions: ReconnectOptions = { ...DEFAULT_RECONNECT }
+  private reconnectTimer: number | null = null
+  private reconnectAttempt = 0
+
   constructor(events: SerialEvents, giveUpAfterMs = READ_FAULT_GIVE_UP_MS) {
     this.events = events
     this.giveUpAfterMs = giveUpAfterMs
@@ -129,6 +141,29 @@ export class SerialConnection {
   ): Promise<void> {
     if (this.state === 'connected' || this.state === 'connecting') return
 
+    // A manual connect supersedes any retry that was already scheduled.
+    this.cancelReconnect()
+    this.reconnectAttempt = 0
+    this.lastConnection = { port, config, signals }
+    await this.openAndRead(false)
+  }
+
+  /** Turn automatic reconnection on or off. Takes effect from the next loss. */
+  setReconnect(options: ReconnectOptions): void {
+    this.reconnectOptions = { ...options }
+    if (!options.enabled) this.cancelReconnect()
+  }
+
+  /**
+   * Open the remembered port and start reading. When `retry` is set this is an
+   * automatic attempt: failures feed back into the retry schedule instead of
+   * throwing, and the log stays quiet about attempts after the first.
+   */
+  private async openAndRead(retry: boolean): Promise<void> {
+    const target = this.lastConnection
+    if (!target) return
+    const { port, config, signals } = target
+
     this.closing = false
     this.setState('connecting')
 
@@ -142,33 +177,34 @@ export class SerialConnection {
     }
 
     try {
-      await port.open(options)
+      await this.openPort(port, options)
     } catch (err) {
-      // A port left open by a session that ended badly rejects open(). Close
-      // it and try once more rather than making the user reload the page.
-      if (!isAlreadyOpenError(err)) {
-        this.setState('error', errText(err))
-        throw err
+      if (this.reconnectOptions.enabled && this.lastConnection) {
+        // Only the first failure of a run is worth saying out loud; a device
+        // that is still away would repeat it on every interval.
+        if (!retry) this.events.onSystem(`Could not open the port: ${errText(err)}`)
+        this.scheduleReconnect()
+        return
       }
-      try {
-        await port.close()
-        await port.open(options)
-        this.events.onSystem('Reopened a port that was still held open')
-      } catch (retryErr) {
-        this.setState('error', errText(retryErr))
-        throw retryErr
-      }
+      this.setState('error', errText(err))
+      throw err
     }
 
     this.port = port
     this.rxBytes = 0
     this.txBytes = 0
     this.splitter.reset()
+
+    const summary =
+      `${describePort(port)} @ ${config.baudRate} ` +
+      `${config.dataBits}${config.parity[0].toUpperCase()}${config.stopBits}` +
+      `${config.flowControl === 'hardware' ? ' RTS/CTS' : ''}`
     this.events.onSystem(
-      `Port opened — ${describePort(port)} @ ${config.baudRate} ` +
-        `${config.dataBits}${config.parity[0].toUpperCase()}${config.stopBits}` +
-        `${config.flowControl === 'hardware' ? ' RTS/CTS' : ''}`,
+      retry
+        ? `Reconnected after ${this.reconnectAttempt} attempt(s) — ${summary}`
+        : `Port opened — ${summary}`,
     )
+    this.reconnectAttempt = 0
 
     // This is what gtkterm's "port open" actually does: drive DTR / RTS.
     // Plenty of boards (ESP32, CH340 debug adapters, legacy modem cables)
@@ -180,9 +216,64 @@ export class SerialConnection {
     void this.readLoop()
   }
 
+  private async openPort(port: SerialPort, options: SerialOptions): Promise<void> {
+    try {
+      await port.open(options)
+    } catch (err) {
+      if (!isAlreadyOpenError(err)) throw err
+      // A port left open by a session that ended badly rejects open(). Close
+      // it and try once more rather than making the user reload the page.
+      await port.close()
+      await port.open(options)
+      this.events.onSystem('Reopened a port that was still held open')
+    }
+  }
+
+  private scheduleReconnect(): void {
+    const { enabled, intervalMs, maxAttempts } = this.reconnectOptions
+    if (!enabled || !this.lastConnection || this.closing) {
+      this.setState('disconnected')
+      return
+    }
+    if (maxAttempts > 0 && this.reconnectAttempt >= maxAttempts) {
+      this.events.onSystem(`Gave up after ${this.reconnectAttempt} reconnect attempts`)
+      this.setState('disconnected')
+      return
+    }
+
+    this.reconnectAttempt++
+    this.setState(
+      'reconnecting',
+      `attempt ${this.reconnectAttempt}, retrying every ${Math.round(intervalMs / 1000)}s`,
+    )
+    this.cancelReconnect()
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null
+      void this.openAndRead(true)
+    }, intervalMs)
+  }
+
+  private cancelReconnect(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+  }
+
   /** Cancel the reader first so the read loop exits, otherwise close() hangs forever. */
   async disconnect(): Promise<void> {
-    if (!this.port || this.state === 'disconnected') return
+    // Disconnecting by hand is an explicit intent: stop retrying and forget
+    // the target, so nothing reconnects behind the user's back.
+    this.cancelReconnect()
+    this.lastConnection = null
+    this.reconnectAttempt = 0
+
+    if (!this.port) {
+      // Nothing is open — we were most likely waiting out a retry interval.
+      if (this.state !== 'disconnected') this.setState('disconnected')
+      return
+    }
+    if (this.state === 'disconnected') return
     this.closing = true
     this.setState('disconnecting')
     this.stopSignalPolling()
@@ -262,6 +353,8 @@ export class SerialConnection {
 
   dispose(): void {
     this.stopSignalPolling()
+    this.cancelReconnect()
+    this.lastConnection = null
     if (isSerialSupported()) {
       navigator.serial.removeEventListener('disconnect', this.handleUnplug)
     }
@@ -362,6 +455,11 @@ export class SerialConnection {
 
     this.events.onInputSignals({ ...IDLE_INPUT_SIGNALS })
     this.events.onSystem(reason)
+
+    if (this.reconnectOptions.enabled && this.lastConnection && !this.closing) {
+      this.scheduleReconnect()
+      return
+    }
     // 'disconnected', not 'error': the port is clean and Connect works again.
     this.setState('disconnected')
   }

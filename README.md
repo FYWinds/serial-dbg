@@ -153,6 +153,13 @@ Some details that matter in practice:
   bytes are kept for the raw export.
 - Unplugging the device is detected and reported; the port list refreshes on
   hotplug.
+- **Auto-reconnect.** Tick **Auto** in the toolbar and the viewer re-opens the
+  same port on a fixed interval (2/5/10/30 s) after any unexpected loss, until
+  the device comes back. It reports the first failure and then stays quiet, so
+  a device that is away for an hour does not fill the log. The status shows
+  which attempt is pending, and the button becomes **Stop retrying**.
+  Disconnecting by hand always cancels the schedule — an explicit disconnect is
+  never second-guessed.
 - **Line faults are recoverable.** Web Serial reports a break condition,
   framing/parity error or buffer overrun by erroring the read stream, but the
   port stays usable — a fresh reader resumes it. Since a board being reset or
