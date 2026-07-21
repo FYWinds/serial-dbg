@@ -21,6 +21,44 @@ const IDLE_INPUT_SIGNALS: InputSignals = {
   ringIndicator: false,
 }
 
+/**
+ * Line-level faults, which Web Serial reports by erroring the read stream.
+ * The port stays usable — taking a fresh reader resumes it. A break condition
+ * in particular is just the far end holding TX low, which is exactly what a
+ * device does while it is reset or powered down, so it must not end the
+ * session.
+ */
+const RECOVERABLE_READ_ERRORS = new Set([
+  'BreakError',
+  'FramingError',
+  'ParityError',
+  'BufferOverrunError',
+])
+
+/**
+ * How long a run of line faults may continue before we treat the link as dead.
+ * Generous on purpose: a board being reset or power-cycled holds TX low for
+ * anywhere up to a few seconds, and recovering by itself is far more useful
+ * than making someone reconnect by hand.
+ */
+const READ_FAULT_GIVE_UP_MS = 30_000
+/** Retry backoff, growing per consecutive fault so a stuck line idles cheaply. */
+const READ_ERROR_BACKOFF_MS = 100
+const READ_ERROR_BACKOFF_MAX_MS = 1_000
+
+function errName(err: unknown): string {
+  return (err as { name?: string } | null)?.name ?? 'Error'
+}
+
+function isRecoverableReadError(err: unknown): boolean {
+  return RECOVERABLE_READ_ERRORS.has(errName(err))
+}
+
+/** Chrome rejects open() on an already-open port with InvalidStateError. */
+function isAlreadyOpenError(err: unknown): boolean {
+  return errName(err) === 'InvalidStateError'
+}
+
 export function isSerialSupported(): boolean {
   return typeof navigator !== 'undefined' && 'serial' in navigator
 }
@@ -47,9 +85,12 @@ export class SerialConnection {
   state: ConnectionState = 'disconnected'
 
   private events: SerialEvents
+  /** Overridable so tests do not have to wait out the real deadline. */
+  private giveUpAfterMs: number
 
-  constructor(events: SerialEvents) {
+  constructor(events: SerialEvents, giveUpAfterMs = READ_FAULT_GIVE_UP_MS) {
     this.events = events
+    this.giveUpAfterMs = giveUpAfterMs
     if (isSerialSupported()) {
       navigator.serial.addEventListener('disconnect', this.handleUnplug)
     }
@@ -90,18 +131,33 @@ export class SerialConnection {
 
     this.closing = false
     this.setState('connecting')
+
+    const options: SerialOptions = {
+      baudRate: config.baudRate,
+      dataBits: config.dataBits,
+      stopBits: config.stopBits,
+      parity: config.parity,
+      flowControl: config.flowControl,
+      bufferSize: config.bufferSize,
+    }
+
     try {
-      await port.open({
-        baudRate: config.baudRate,
-        dataBits: config.dataBits,
-        stopBits: config.stopBits,
-        parity: config.parity,
-        flowControl: config.flowControl,
-        bufferSize: config.bufferSize,
-      })
+      await port.open(options)
     } catch (err) {
-      this.setState('error', errText(err))
-      throw err
+      // A port left open by a session that ended badly rejects open(). Close
+      // it and try once more rather than making the user reload the page.
+      if (!isAlreadyOpenError(err)) {
+        this.setState('error', errText(err))
+        throw err
+      }
+      try {
+        await port.close()
+        await port.open(options)
+        this.events.onSystem('Reopened a port that was still held open')
+      } catch (retryErr) {
+        this.setState('error', errText(retryErr))
+        throw retryErr
+      }
     }
 
     this.port = port
@@ -214,6 +270,11 @@ export class SerialConnection {
   // ── internals ───────────────────────────────────────────
 
   private async readLoop(): Promise<void> {
+    /** Consecutive line faults; any successful read clears the run. */
+    let faults = 0
+    /** When the current run began, for the give-up deadline. */
+    let faultStartedAt = 0
+
     while (this.port?.readable && !this.closing) {
       const reader = this.port.readable.getReader()
       this.reader = reader
@@ -222,18 +283,45 @@ export class SerialConnection {
           const { value, done } = await reader.read()
           if (done) break
           if (!value?.byteLength) continue
+          if (faults) {
+            this.events.onSystem(`Line recovered after ${faults} fault(s)`)
+            faults = 0
+            faultStartedAt = 0
+          }
           this.rxBytes += value.byteLength
           const lines = this.splitter.push(value)
           if (lines.length) this.events.onLines(lines)
           this.events.onBytes(this.rxBytes, this.txBytes)
         }
       } catch (err) {
-        // Unplugged device or a framing/overflow error lands here.
-        if (!this.closing) {
-          this.events.onSystem(`Read aborted: ${errText(err)}`)
-          this.setState('error', errText(err))
+        if (this.closing) break
+
+        if (!isRecoverableReadError(err)) {
+          // The device itself is gone; port.readable is about to be null.
+          this.events.onSystem(`Read failed: ${errText(err)}`)
+          break
         }
-        break
+
+        faults++
+        if (!faultStartedAt) faultStartedAt = Date.now()
+        const elapsed = Date.now() - faultStartedAt
+        if (elapsed >= this.giveUpAfterMs) {
+          this.events.onSystem(
+            `${errName(err)} persisted for ${Math.round(elapsed / 1000)}s — ` +
+              'the line looks dead, disconnecting',
+          )
+          break
+        }
+        // Announce the first fault only. A device held in reset produces a
+        // continuous break condition and would otherwise flood the log.
+        if (faults === 1) {
+          this.events.onSystem(
+            `${errName(err)} on the line — retrying (a device reset looks like this)`,
+          )
+        }
+        await new Promise((r) =>
+          setTimeout(r, Math.min(READ_ERROR_BACKOFF_MS * faults, READ_ERROR_BACKOFF_MAX_MS)),
+        )
       } finally {
         try {
           reader.releaseLock()
@@ -243,6 +331,39 @@ export class SerialConnection {
         if (this.reader === reader) this.reader = null
       }
     }
+
+    // We got here without disconnect() being called, so the device went away.
+    if (!this.closing) {
+      await this.handleConnectionLost('Connection lost — port closed, ready to reconnect')
+    }
+  }
+
+  /**
+   * Tear down after an unexpected loss. Closing the port is the important
+   * part: leaving it open makes every later open() fail with InvalidStateError,
+   * which is what previously forced a page reload to reconnect.
+   */
+  private async handleConnectionLost(reason: string): Promise<void> {
+    this.stopSignalPolling()
+    const port = this.port
+    this.port = null
+    this.reader = null
+
+    if (port) {
+      try {
+        await port.close()
+      } catch {
+        /* Device may already be gone — nothing left to release. */
+      }
+    }
+
+    const tail = this.splitter.flush()
+    if (tail.length) this.events.onLines(tail)
+
+    this.events.onInputSignals({ ...IDLE_INPUT_SIGNALS })
+    this.events.onSystem(reason)
+    // 'disconnected', not 'error': the port is clean and Connect works again.
+    this.setState('disconnected')
   }
 
   /** Input signals (CTS/DSR/DCD/RI) fire no events, so poll them. */
@@ -277,12 +398,7 @@ export class SerialConnection {
   private handleUnplug = (event: Event): void => {
     const target = (event as unknown as { target: SerialPort }).target
     if (target !== this.port) return
-    this.stopSignalPolling()
-    this.events.onSystem('Device disconnected (unplugged or powered off)')
-    this.events.onInputSignals({ ...IDLE_INPUT_SIGNALS })
-    this.port = null
-    this.reader = null
-    this.setState('disconnected')
+    void this.handleConnectionLost('Device disconnected (unplugged or powered off)')
   }
 
   private setState(state: ConnectionState, detail?: string): void {

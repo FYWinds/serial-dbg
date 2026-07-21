@@ -153,6 +153,14 @@ Some details that matter in practice:
   bytes are kept for the raw export.
 - Unplugging the device is detected and reported; the port list refreshes on
   hotplug.
+- **Line faults are recoverable.** Web Serial reports a break condition,
+  framing/parity error or buffer overrun by erroring the read stream, but the
+  port stays usable — a fresh reader resumes it. Since a board being reset or
+  power-cycled holds TX low for as long as it takes to come back, the viewer
+  retries with a growing backoff for up to 30 seconds and logs the recovery,
+  rather than dropping the session. Only if the fault outlasts that does it
+  disconnect, and it always closes the port on the way out so **Connect** works
+  again without reloading the page.
 - `⌘F` / `Ctrl+F` focuses search, `⌘K` / `Ctrl+K` clears the log, `Esc` closes
   the detail pane.
 - In `pnpm dev`, the store is exposed as `window.__uart3dbg` so you can push
