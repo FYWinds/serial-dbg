@@ -1,0 +1,151 @@
+:root {
+  --bg: #14171c;
+  --bg-panel: #1a1e25;
+  --bg-elevated: #21262f;
+  --bg-input: #10131a;
+  --border: #2b313b;
+  --border-strong: #3a4250;
+
+  --fg: #d6dae1;
+  --fg-dim: #8b94a3;
+  --fg-faint: #5d6675;
+
+  --accent: #4a9eff;
+  --accent-dim: #2b6cb8;
+
+  --level-trace: #6b7280;
+  --level-debug: #7dd3fc;
+  --level-info: #7ee787;
+  --level-notice: #a5b4fc;
+  --level-warn: #f0b429;
+  --level-error: #ff7b72;
+  --level-fatal: #ff4d4d;
+
+  --tok-timestamp: #6b7484;
+  --tok-tag: #c792ea;
+  --tok-key: #79b8ff;
+  --tok-string: #a5d6a7;
+  --tok-number: #f8c555;
+  --tok-hex: #ffab70;
+  --tok-bool: #ff9cac;
+  --tok-path: #7fdbca;
+  --tok-url: #6cb6ff;
+  --tok-ip: #7fdbca;
+  --tok-mac: #7fdbca;
+
+  --hit-bg: #63430b;
+  --hit-active-bg: #d18616;
+  --hit-active-fg: #14171c;
+
+  --ok: #3fb950;
+  --off: #454c59;
+  --danger: #f85149;
+
+  --row-height: 20px;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
+    'Liberation Mono', monospace;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: #2a303a;
+  border-color: #4a5462;
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+button.danger:hover:not(:disabled) {
+  background: #5c2020;
+  border-color: var(--danger);
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+
+input:focus,
+select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+input::placeholder {
+  color: var(--fg-faint);
+}
+
+label {
+  user-select: none;
+}
+
+::-webkit-scrollbar {
+  width: 11px;
+  height: 11px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #363d49;
+  border-radius: 6px;
+  border: 2px solid var(--bg);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4b5462;
+}
