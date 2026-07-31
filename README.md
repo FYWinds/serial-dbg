@@ -108,28 +108,34 @@ you can click to filter on.
 - **Copy** — filtered or all, as displayed text, to the clipboard.
 - **Download** — `.log` (text), `.json` (includes every parsed field), `.csv`,
   or raw (ANSI escapes preserved). Filtered and full scopes are separate items.
-- **Sync** — push the same formats into a [rustpad](https://github.com/ekzhang/rustpad)
-  document instead of a file, so a log can be shared or watched live by someone
-  else. See below.
+- **Sync** — exchange the same formats with a [rustpad](https://github.com/ekzhang/rustpad)
+  document, so a log can be published, pulled into the viewer, or kept in sync
+  in both directions. See below.
 
 ## Rustpad sync
 
 Paste a document URL (`https://pad.example.com/#my-log`) and pick a format and
-scope, exactly like Download. **Push now** publishes once; ticking **Keep in
-sync** keeps the connection open and re-publishes whenever the log changes,
-debounced so a fast device does not spam the server.
+scope, exactly like Download. **Push now** overwrites the document once;
+**Pull now** replaces the local log once. Enable **Bidirectional sync**, then
+choose **Local first** or **Rustpad first** to resolve the initial contents.
+After that, each local log change overwrites Rustpad and each remote edit
+atomically replaces the local log. Serial bursts are debounced before upload.
 
 If the URL has no `#id`, one is generated the way rustpad's own frontend does,
 and the full URL is written back into the field so it can be opened or shared.
 A sub-path deployment (`https://host/pad/#doc`) works — the socket endpoint is
 resolved relative to the path, matching rustpad's client.
 
+The format applies in both directions. Text and raw documents accept arbitrary
+lines. JSON and CSV documents must follow the corresponding exported schema; an
+invalid remote document stops synchronization without replacing the local log.
+
 Some details that matter in practice:
 
-- **Updates are incremental.** Rustpad speaks operational transformation, and
-  the viewer keeps a mirror of the server's document. When the log has only
-  grown, the edit sent is `retain(n) + insert(new text)` rather than a rewrite,
-  so a live sync stays cheap and does not fight anyone else editing the pad.
+- **Updates use OT.** The viewer keeps a mirror of the server's document. When
+  the selected log has only grown, it sends `retain(n) + insert(new text)`;
+  every other local change replaces the whole document. Remote operations are
+  applied to the mirror before they overwrite the local log.
 - **Lengths are counted in Unicode code points**, which is what the server
   expects — an emoji is one character to rustpad but two to JavaScript. Getting
   this wrong silently corrupts every subsequent edit.
@@ -138,8 +144,8 @@ Some details that matter in practice:
   trimmed to the newest lines that fit, with a header saying how many were
   dropped. If the server ignores an edit anyway, the panel reports it after a
   10 s timeout instead of looking successful.
-- The connection retries with backoff while live sync is on, and reports the
-  failure once it gives up.
+- The connection retries with backoff while bidirectional sync is on, and
+  reports the failure once it gives up.
 
 ## Other behaviour worth knowing
 

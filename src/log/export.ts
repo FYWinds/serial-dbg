@@ -1,10 +1,19 @@
-import type { LogEntry } from '../types'
+import type { LogEntry, LogLevel, LogSource } from '../types'
 
 export type ExportFormat = 'text' | 'raw' | 'json' | 'csv'
 
 export interface ExportOptions {
   timestamps: boolean
   levels: boolean
+}
+
+export interface ImportedLogEntry {
+  ts?: number
+  source?: LogSource
+  level?: LogLevel
+  text?: string
+  raw: string
+  fields?: Record<string, string>
 }
 
 function stamp(ts: number): string {
@@ -66,6 +75,210 @@ export function serialize(
         })
         .join('\n')
   }
+}
+
+const LOG_SOURCES: Record<LogSource, true> = {
+  rx: true,
+  tx: true,
+  sys: true,
+}
+const LOG_LEVEL_NAMES: Record<LogLevel, true> = {
+  trace: true,
+  debug: true,
+  info: true,
+  notice: true,
+  warn: true,
+  error: true,
+  fatal: true,
+  unknown: true,
+}
+
+/**
+ * Parse a Rustpad document produced by `serialize` back into log entries.
+ * Text and raw documents also accept arbitrary lines, so a pad can be used as
+ * the source rather than having to originate in this viewer.
+ */
+export function deserialize(
+  document: string,
+  format: ExportFormat,
+  opts: ExportOptions = { timestamps: true, levels: false },
+): ImportedLogEntry[] {
+  if (document === '') return []
+  switch (format) {
+    case 'raw':
+      return document.split('\n').map((raw) => ({ raw }))
+
+    case 'json':
+      return deserializeJson(document)
+
+    case 'csv':
+      return deserializeCsv(document)
+
+    case 'text':
+    default:
+      return document.split('\n').map((line) => deserializeTextLine(line, opts))
+  }
+}
+
+function deserializeTextLine(line: string, opts: ExportOptions): ImportedLogEntry {
+  let text = line
+  let ts: number | undefined
+  let level: LogLevel | undefined
+
+  if (opts.timestamps) {
+    const match = /^\[(\d{2}):(\d{2}):(\d{2})\.(\d{3})\]\s/.exec(text)
+    if (match) {
+      const date = new Date()
+      date.setHours(Number(match[1]), Number(match[2]), Number(match[3]), Number(match[4]))
+      ts = date.getTime()
+      text = text.slice(match[0].length)
+    }
+  }
+
+  if (opts.levels) {
+    const match = /^(TRACE|DEBUG|INFO|NOTICE|WARN|ERROR|FATAL)\s+/.exec(text)
+    if (match) {
+      level = match[1].toLowerCase() as LogLevel
+      text = text.slice(match[0].length)
+    }
+  }
+
+  let source: LogSource = 'rx'
+  if (text.startsWith('>> ')) {
+    source = 'tx'
+    text = text.slice(3)
+  } else if (text.startsWith('-- ')) {
+    source = 'sys'
+    text = text.slice(3)
+  }
+
+  return { raw: text, text, source, level, ts }
+}
+
+function deserializeJson(document: string): ImportedLogEntry[] {
+  let value: unknown
+  try {
+    value = JSON.parse(document)
+  } catch {
+    throw new Error('the Rustpad document is not valid JSON')
+  }
+  if (!Array.isArray(value)) throw new Error('the JSON document must be an array')
+
+  return value.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new Error(`JSON item ${index + 1} is not an object`)
+    }
+    const record = item as Record<string, unknown>
+    if (typeof record.text !== 'string') {
+      throw new Error(`JSON item ${index + 1} has no text`)
+    }
+    if (LOG_SOURCES[record.source as LogSource] !== true) {
+      throw new Error(`JSON item ${index + 1} has an invalid source`)
+    }
+    if (LOG_LEVEL_NAMES[record.level as LogLevel] !== true) {
+      throw new Error(`JSON item ${index + 1} has an invalid level`)
+    }
+    const ts = typeof record.ts === 'string' ? Date.parse(record.ts) : Number.NaN
+    if (!Number.isFinite(ts)) {
+      throw new Error(`JSON item ${index + 1} has an invalid timestamp`)
+    }
+
+    const fields: Record<string, string> = {}
+    if (record.fields !== undefined) {
+      if (!record.fields || typeof record.fields !== 'object' || Array.isArray(record.fields)) {
+        throw new Error(`JSON item ${index + 1} has invalid fields`)
+      }
+      for (const [key, fieldValue] of Object.entries(record.fields)) {
+        if (typeof fieldValue !== 'string') {
+          throw new Error(`JSON item ${index + 1} has a non-string field`)
+        }
+        fields[key] = fieldValue
+      }
+    }
+
+    return {
+      ts,
+      source: record.source as LogSource,
+      level: record.level as LogLevel,
+      text: record.text,
+      raw: record.text,
+      fields,
+    }
+  })
+}
+
+function deserializeCsv(document: string): ImportedLogEntry[] {
+  const rows = parseCsv(document)
+  if (!rows.length) throw new Error('the CSV document is empty')
+  if (
+    rows[0].length !== 4 ||
+    rows[0][0] !== 'timestamp' ||
+    rows[0][1] !== 'source' ||
+    rows[0][2] !== 'level' ||
+    rows[0][3] !== 'text'
+  ) {
+    throw new Error('the CSV header must be timestamp,source,level,text')
+  }
+
+  return rows.slice(1).map((row, index) => {
+    if (row.length !== 4) throw new Error(`CSV row ${index + 2} must have four columns`)
+    const [stampValue, sourceValue, levelValue, text] = row
+    const ts = Date.parse(stampValue)
+    if (!Number.isFinite(ts)) throw new Error(`CSV row ${index + 2} has an invalid timestamp`)
+    if (LOG_SOURCES[sourceValue as LogSource] !== true) {
+      throw new Error(`CSV row ${index + 2} has an invalid source`)
+    }
+    if (LOG_LEVEL_NAMES[levelValue as LogLevel] !== true) {
+      throw new Error(`CSV row ${index + 2} has an invalid level`)
+    }
+    return {
+      ts,
+      source: sourceValue as LogSource,
+      level: levelValue as LogLevel,
+      text,
+      raw: text,
+    }
+  })
+}
+
+function parseCsv(document: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+
+  for (let i = 0; i < document.length; i++) {
+    const char = document[i]
+    if (quoted) {
+      if (char === '"' && document[i + 1] === '"') {
+        cell += '"'
+        i++
+      } else if (char === '"') {
+        quoted = false
+      } else {
+        cell += char
+      }
+    } else if (char === '"' && cell === '') {
+      quoted = true
+    } else if (char === ',') {
+      row.push(cell)
+      cell = ''
+    } else if (char === '\n') {
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+    } else if (char !== '\r') {
+      cell += char
+    }
+  }
+
+  if (quoted) throw new Error('the CSV document has an unterminated quoted field')
+  if (cell || row.length) {
+    row.push(cell)
+    rows.push(row)
+  }
+  return rows
 }
 
 function csvCell(value: string): string {

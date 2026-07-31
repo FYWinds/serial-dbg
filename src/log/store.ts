@@ -2,6 +2,7 @@ import { computed, reactive, ref, shallowRef, triggerRef } from 'vue'
 import { MAX_FACET_VALUE_LEN, parseLine, stripAnsi } from './parser'
 import type { HitRange } from './highlight'
 import { clearHighlightCache } from './highlight'
+import type { ImportedLogEntry } from './export'
 import type { LogEntry, LogLevel, LogSource } from '../types'
 import { LOG_LEVELS } from '../types'
 
@@ -83,6 +84,24 @@ export function createLogStore() {
     return { id: nextId++, ts: Date.now(), raw, text, level, source, fields }
   }
 
+  function makeImportedEntry(imported: ImportedLogEntry): LogEntry {
+    const source = imported.source ?? 'rx'
+    const text = imported.text ?? (source === 'rx' ? stripAnsi(imported.raw) : imported.raw)
+    const parsed =
+      source === 'rx'
+        ? parseLine(text)
+        : { level: (source === 'sys' ? 'notice' : 'debug') as LogLevel, fields: {} }
+    return {
+      id: nextId++,
+      ts: imported.ts !== undefined && Number.isFinite(imported.ts) ? imported.ts : Date.now(),
+      raw: imported.raw,
+      text,
+      level: imported.level ?? parsed.level,
+      source,
+      fields: imported.fields ?? parsed.fields,
+    }
+  }
+
   function indexFacets(entry: LogEntry, delta: 1 | -1): void {
     for (const [key, value] of Object.entries(entry.fields)) {
       if (value.length > MAX_FACET_VALUE_LEN || NON_FACET_KEYS.has(key)) continue
@@ -150,6 +169,33 @@ export function createLogStore() {
   function appendSent(message: string): void {
     pending.push(makeEntry(message, 'tx'))
     schedule()
+  }
+
+  /** Atomically replace the log with a document received from Rustpad. */
+  function replace(imported: readonly ImportedLogEntry[]): void {
+    if (flushHandle !== null) {
+      cancelAnimationFrame(flushHandle)
+      flushHandle = null
+    }
+    pending = []
+    entries.length = 0
+    facetIndex.clear()
+    highCardinalityKeys.clear()
+    fieldFilters.value = new Map()
+    for (const level of LOG_LEVELS) levelCounts[level] = 0
+
+    const overflow = Math.max(0, imported.length - maxLines.value)
+    droppedCount.value = overflow
+    for (let i = overflow; i < imported.length; i++) {
+      const entry = makeImportedEntry(imported[i])
+      entries.push(entry)
+      levelCounts[entry.level]++
+      indexFacets(entry, 1)
+    }
+
+    clearHighlightCache()
+    version.value++
+    triggerRef(facetVersion)
   }
 
   function clear(): void {
@@ -355,6 +401,7 @@ export function createLogStore() {
       version.value
       return entries.length
     }),
+    contentVersion: computed(() => version.value),
 
     // filter state
     enabledLevels,
@@ -376,6 +423,7 @@ export function createLogStore() {
     appendSystem,
     appendSent,
     clear,
+    replace,
     toggleFieldValue,
     clearFieldFilters,
     toggleLevel,

@@ -9,11 +9,12 @@ const props = defineProps<{
   pageUrl: string | null
   urlError: string | null
   lastPush: { chars: number; at: number; truncated: boolean; droppedLines: number } | null
+  lastPull: { chars: number; lines: number; at: number } | null
   visibleCount: number
   totalCount: number
 }>()
 
-const emit = defineEmits<{ push: []; stop: [] }>()
+const emit = defineEmits<{ push: []; pull: []; stop: [] }>()
 
 const url = defineModel<string>('url', { required: true })
 const format = defineModel<ExportFormat>('format', { required: true })
@@ -37,6 +38,13 @@ const lineCount = computed(() =>
 const pushedAt = computed(() => {
   if (!props.lastPush) return ''
   const d = new Date(props.lastPush.at)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+})
+
+const pulledAt = computed(() => {
+  if (!props.lastPull) return ''
+  const d = new Date(props.lastPull.at)
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 })
@@ -85,17 +93,20 @@ const pushedAt = computed(() => {
       <label class="toggle">
         <input v-model="live" type="checkbox" />
         <span>
-          Keep in sync
-          <em>push again whenever the log changes</em>
+          Bidirectional sync
+          <em>the newest change on either side overwrites the other</em>
         </span>
       </label>
 
       <div class="actions">
         <button class="primary" :disabled="busy || !url" @click="emit('push')">
-          {{ live ? 'Start syncing' : 'Push now' }}
-          <span class="n">{{ lineCount }} lines</span>
+          {{ live ? 'Local first' : 'Push now' }}
+          <span class="n">{{ lineCount }} line{{ lineCount === 1 ? '' : 's' }}</span>
         </button>
-        <button :disabled="!active" @click="emit('stop')">Stop</button>
+        <button :disabled="busy || !url" @click="emit('pull')">
+          {{ live ? 'Rustpad first' : 'Pull now' }}
+        </button>
+        <button class="stop" :disabled="!active" @click="emit('stop')">Stop</button>
       </div>
 
       <p v-if="detail" class="status" :class="state">{{ detail }}</p>
@@ -105,6 +116,11 @@ const pushedAt = computed(() => {
         <template v-if="lastPush.truncated">
           — oldest {{ lastPush.droppedLines.toLocaleString() }} lines trimmed to fit
         </template>
+      </p>
+
+      <p v-if="lastPull" class="status ok">
+        Pulled {{ lastPull.chars.toLocaleString() }} chars / {{ lastPull.lines.toLocaleString() }}
+        line{{ lastPull.lines === 1 ? '' : 's' }} at {{ pulledAt }}
       </p>
 
       <a v-if="pageUrl" class="open" :href="pageUrl" target="_blank" rel="noopener noreferrer">

@@ -9,11 +9,18 @@ import LogDetail from './components/LogDetail.vue'
 import SendBar from './components/SendBar.vue'
 import SyncMenu from './components/SyncMenu.vue'
 import { createLogStore } from './log/store'
-import { copyToClipboard, downloadLog, serialize, type ExportFormat } from './log/export'
+import {
+  copyToClipboard,
+  deserialize,
+  downloadLog,
+  serialize,
+  type ExportFormat,
+} from './log/export'
 import { SerialConnection, isSerialSupported } from './serial/SerialConnection'
 import {
   RustpadSync,
   RustpadUrlError,
+  countChars,
   fitToLimit,
   parseRustpadUrl,
   type SyncState,
@@ -238,6 +245,11 @@ const syncLastPush = ref<{
   truncated: boolean
   droppedLines: number
 } | null>(null)
+const syncLastPull = ref<{ chars: number; lines: number; at: number } | null>(null)
+
+type SyncDirection = 'push' | 'pull'
+let syncInitialDirection: SyncDirection = 'push'
+let applyingRemoteDocument = false
 
 /** Set by the last render of the payload, reported after the push lands. */
 let lastFit = { truncated: false, droppedLines: 0 }
@@ -255,6 +267,37 @@ const sync = new RustpadSync({
       truncated: lastFit.truncated,
       droppedLines: lastFit.droppedLines,
     }
+    if (!syncLive.value && syncInitialDirection === 'push') sync.disconnect()
+  },
+  onDocument: (document, initial) => {
+    if ((initial && syncInitialDirection === 'push') || (!initial && !syncLive.value)) return
+
+    try {
+      const imported = deserialize(document, syncFormat.value, {
+        timestamps: showTime.value,
+        levels: showLevel.value,
+      })
+      applyingRemoteDocument = true
+      store.replace(imported)
+      selectedEntry.value = null
+      syncLastPull.value = {
+        chars: countChars(document),
+        lines: imported.length,
+        at: Date.now(),
+      }
+    } catch (err) {
+      sync.disconnect()
+      syncLive.value = false
+      syncState.value = 'error'
+      syncDetail.value =
+        `Rustpad document not applied: ${err instanceof Error ? err.message : String(err)}`
+      return
+    } finally {
+      applyingRemoteDocument = false
+    }
+    if (syncLive.value) sync.adoptDocument(document)
+
+    if (!syncLive.value && syncInitialDirection === 'pull') sync.disconnect()
   },
 })
 
@@ -271,7 +314,14 @@ function syncPayload(): string {
   return fitted.text
 }
 
-function startSync(): void {
+function scheduleSyncPush(): void {
+  if (!syncLive.value || syncState.value === 'idle') return
+  if (syncDebounce !== null) clearTimeout(syncDebounce)
+  // Serialising the whole log is not cheap; coalesce bursts of new lines.
+  syncDebounce = window.setTimeout(() => sync.push(syncPayload()), 1200)
+}
+
+function startSync(direction: SyncDirection): void {
   syncUrlError.value = null
   let target
   try {
@@ -286,16 +336,11 @@ function startSync(): void {
   syncUrl.value = target.pageUrl
   syncPageUrl.value = target.pageUrl
   syncLastPush.value = null
+  syncLastPull.value = null
+  syncInitialDirection = direction
 
   sync.connect(target)
-  sync.push(syncPayload())
-
-  if (!syncLive.value) {
-    // One-shot: give the socket time to open, publish, and be acknowledged.
-    window.setTimeout(() => {
-      if (!syncLive.value) sync.disconnect()
-    }, 3000)
-  }
+  if (direction === 'push') sync.push(syncPayload())
 }
 
 function stopSync(): void {
@@ -306,22 +351,22 @@ function stopSync(): void {
 
 let syncDebounce: number | null = null
 
-// Live mode: re-publish on any change to the log or to what is being exported.
+// Live mode: local changes overwrite Rustpad; remote operations replace the
+// local log through `onDocument`. The synchronous flush lets a remote replace
+// suppress its own watcher notification, preventing an echo loop.
 watch(
   [
+    () => store.contentVersion.value,
     () => store.visible.value.length,
-    () => store.totalCount.value,
     syncFormat,
     syncScope,
     showTime,
     showLevel,
   ],
   () => {
-    if (!syncLive.value || syncState.value === 'idle') return
-    if (syncDebounce !== null) clearTimeout(syncDebounce)
-    // Serialising the whole log is not cheap; coalesce bursts of new lines.
-    syncDebounce = window.setTimeout(() => sync.push(syncPayload()), 1200)
+    if (!applyingRemoteDocument) scheduleSyncPush()
   },
+  { flush: 'sync' },
 )
 
 function selectEntry(entry: LogEntry): void {
@@ -468,9 +513,11 @@ function formatBytes(n: number): string {
         :page-url="syncPageUrl"
         :url-error="syncUrlError"
         :last-push="syncLastPush"
+        :last-pull="syncLastPull"
         :visible-count="store.visible.value.length"
         :total-count="store.totalCount.value"
-        @push="startSync"
+        @push="startSync('push')"
+        @pull="startSync('pull')"
         @stop="stopSync"
       />
     </div>

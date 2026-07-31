@@ -1,5 +1,5 @@
 /**
- * Push log output into a rustpad document.
+ * Bidirectionally synchronize log output with a rustpad document.
  *
  * Rustpad speaks operational transformation over a WebSocket at
  * `<base>/api/socket/<docId>`. Messages are serde-tagged enums:
@@ -13,9 +13,9 @@
  * Lengths are counted in **Unicode code points**, not UTF-16 code units, so
  * `"😀".length === 2` but the server counts it as 1.
  *
- * We keep a local mirror of the document so each push can be expressed as a
- * minimal operation against the server's current state — an append when our
- * text merely grew, a full replace otherwise.
+ * We keep a local mirror of the document so local changes can overwrite the
+ * pad and remote operations can replace the local log. Local growth remains
+ * an append; every non-append change is a full-document replacement.
  */
 
 export type OpItem = number | string
@@ -156,8 +156,10 @@ interface ServerMsg {
 
 export interface RustpadEvents {
   onState: (state: SyncState, detail?: string) => void
-  /** Fired after each successful push with the size now stored server-side. */
+  /** Fired after each acknowledged local push with the server-side size. */
   onPushed: (chars: number) => void
+  /** Fired for the initial document and whenever another client changes it. */
+  onDocument: (document: string, initial: boolean) => void
 }
 
 /**
@@ -199,6 +201,8 @@ export class RustpadSync {
   /** One edit may be in flight at a time; OT requires it to be acknowledged. */
   private awaitingAck = false
   private ackTimer: number | null = null
+  /** Prevent duplicate completion events when desired already equals the mirror. */
+  private desiredReported = false
 
   private ready = false
   private graceTimer: number | null = null
@@ -230,6 +234,7 @@ export class RustpadSync {
     this.ready = false
     this.clientId = null
     this.clearAck()
+    this.desiredReported = false
 
     let ws: WebSocket
     try {
@@ -258,7 +263,12 @@ export class RustpadSync {
       if (msg.Identity !== undefined) this.clientId = msg.Identity
 
       if (msg.History) {
+        const wasReady = this.ready
+        // A backlog can arrive just after the empty-document grace timer. It
+        // is still initial state, not a newer remote edit.
+        const initialHistory = this.revision === 0 && msg.History.start === 0
         let acked = false
+        let remoteChanged = false
         for (const entry of msg.History.operations) {
           this.document = applyOperation(this.document, entry.operation)
           this.revision++
@@ -266,11 +276,24 @@ export class RustpadSync {
           if (this.awaitingAck && entry.id === this.clientId) {
             this.clearAck()
             acked = true
+          } else if (wasReady && entry.id !== this.clientId) {
+            remoteChanged = true
           }
         }
         if (acked) this.events.onPushed(countChars(this.document))
-        // History has landed, so our mirror is accurate — safe to publish.
-        this.markReady()
+
+        if (!wasReady) {
+          // History has landed, so our mirror is accurate and safe to expose.
+          this.markReady()
+        } else if (initialHistory) {
+          this.events.onDocument(this.document, true)
+        } else if (remoteChanged) {
+          // A remote edit is authoritative until the local log changes again.
+          // Keeping it as `desired` also restores it if an older local edit was
+          // already in flight and its acknowledgement arrives afterwards.
+          this.adoptDocument(this.document)
+          this.events.onDocument(this.document, false)
+        }
         // Anything that changed while we were waiting goes out now.
         this.flush()
       }
@@ -309,13 +332,21 @@ export class RustpadSync {
     }
     if (this.ready) return
     this.ready = true
+    this.events.onDocument(this.document, true)
     this.flush()
   }
 
   /** Publish `text` as the document contents. */
   push(text: string): void {
+    if (text !== this.desired) this.desiredReported = false
     this.desired = text
     if (this.ready) this.flush()
+  }
+
+  /** Make a received document the local baseline without echoing it back. */
+  adoptDocument(text: string): void {
+    this.desired = text
+    this.desiredReported = true
   }
 
   private flush(): void {
@@ -325,7 +356,14 @@ export class RustpadSync {
     if (this.awaitingAck) return
 
     const op = buildOperation(this.document, this.desired)
-    if (!op) return
+    if (!op) {
+      if (!this.desiredReported) {
+        this.desiredReported = true
+        this.events.onPushed(countChars(this.document))
+      }
+      return
+    }
+    this.desiredReported = true
 
     // Arm the ack state *before* sending: the echo must never be able to
     // arrive while we still look unacknowledged.
@@ -361,6 +399,7 @@ export class RustpadSync {
     this.ws = null
     this.ready = false
     this.desired = null
+    this.desiredReported = false
     this.reconnects = 0
     if (ws && ws.readyState <= WebSocket.OPEN) ws.close()
     this.setState('idle')
