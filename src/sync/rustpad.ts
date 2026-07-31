@@ -1,5 +1,5 @@
 /**
- * Bidirectionally synchronize log output with a rustpad document.
+ * Synchronize log output with a rustpad document in one caller-selected direction.
  *
  * Rustpad speaks operational transformation over a WebSocket at
  * `<base>/api/socket/<docId>`. Messages are serde-tagged enums:
@@ -13,9 +13,9 @@
  * Lengths are counted in **Unicode code points**, not UTF-16 code units, so
  * `"😀".length === 2` but the server counts it as 1.
  *
- * We keep a local mirror of the document so local changes can overwrite the
- * pad and remote operations can replace the local log. Local growth remains
- * an append; every non-append change is a full-document replacement.
+ * We keep a local mirror of the document. The caller either accepts remote
+ * operations into the local log or rejects them by forcing a full replacement
+ * with local output.
  */
 
 export type OpItem = number | string
@@ -24,6 +24,7 @@ export type OpItem = number | string
 export const MAX_DOCUMENT_CHARS = 262_144
 
 export type SyncState = 'idle' | 'connecting' | 'connected' | 'error'
+export type SyncMode = 'push' | 'pull'
 
 export interface SyncTarget {
   /** wss://host/api/socket/<id> */
@@ -145,6 +146,13 @@ export function buildOperation(from: string, to: string): OpItem[] | null {
     const added = to.slice(from.length)
     return fromLen ? [fromLen, added] : [added]
   }
+  return buildOverwriteOperation(from, to)
+}
+
+/** Clear the current document, then insert `to`, without append optimisation. */
+export function buildOverwriteOperation(from: string, to: string): OpItem[] | null {
+  if (from === to) return null
+  const fromLen = countChars(from)
   if (!to) return fromLen ? [-fromLen] : null
   return fromLen ? [-fromLen, to] : [to]
 }
@@ -203,11 +211,14 @@ export class RustpadSync {
   private ackTimer: number | null = null
   /** Prevent duplicate completion events when desired already equals the mirror. */
   private desiredReported = false
+  /** The next edit must delete the whole mirrored document before inserting. */
+  private forceOverwrite = false
 
   private ready = false
   private graceTimer: number | null = null
   private reconnects = 0
   private closingOnPurpose = false
+  private keepAlive = false
 
   state: SyncState = 'idle'
 
@@ -219,9 +230,10 @@ export class RustpadSync {
     return this.target
   }
 
-  connect(target: SyncTarget): void {
+  connect(target: SyncTarget, keepAlive = false): void {
     this.disconnect()
     this.target = target
+    this.keepAlive = keepAlive
     this.closingOnPurpose = false
     this.open()
   }
@@ -288,10 +300,6 @@ export class RustpadSync {
         } else if (initialHistory) {
           this.events.onDocument(this.document, true)
         } else if (remoteChanged) {
-          // A remote edit is authoritative until the local log changes again.
-          // Keeping it as `desired` also restores it if an older local edit was
-          // already in flight and its acknowledgement arrives afterwards.
-          this.adoptDocument(this.document)
           this.events.onDocument(this.document, false)
         }
         // Anything that changed while we were waiting goes out now.
@@ -310,7 +318,7 @@ export class RustpadSync {
       this.clearAck()
       if (this.closingOnPurpose) return
 
-      if (this.desired !== null && this.reconnects < RECONNECT_DELAYS_MS.length) {
+      if (this.keepAlive && this.target && this.reconnects < RECONNECT_DELAYS_MS.length) {
         const delay = RECONNECT_DELAYS_MS[this.reconnects++]
         this.setState('connecting', `Reconnecting in ${delay / 1000}s…`)
         window.setTimeout(() => {
@@ -343,6 +351,14 @@ export class RustpadSync {
     if (this.ready) this.flush()
   }
 
+  /** Reject remote contents by clearing the document before publishing `text`. */
+  overwrite(text: string): void {
+    if (text !== this.desired) this.desiredReported = false
+    this.desired = text
+    this.forceOverwrite = true
+    if (this.ready) this.flush()
+  }
+
   /** Make a received document the local baseline without echoing it back. */
   adoptDocument(text: string): void {
     this.desired = text
@@ -355,15 +371,19 @@ export class RustpadSync {
     // OT allows one unacknowledged edit at a time; the ack handler re-runs this.
     if (this.awaitingAck) return
 
-    const op = buildOperation(this.document, this.desired)
+    const op = this.forceOverwrite
+      ? buildOverwriteOperation(this.document, this.desired)
+      : buildOperation(this.document, this.desired)
     if (!op) {
       if (!this.desiredReported) {
         this.desiredReported = true
         this.events.onPushed(countChars(this.document))
       }
+      this.forceOverwrite = false
       return
     }
     this.desiredReported = true
+    this.forceOverwrite = false
 
     // Arm the ack state *before* sending: the echo must never be able to
     // arrive while we still look unacknowledged.
@@ -400,6 +420,8 @@ export class RustpadSync {
     this.ready = false
     this.desired = null
     this.desiredReported = false
+    this.forceOverwrite = false
+    this.keepAlive = false
     this.reconnects = 0
     if (ws && ws.readyState <= WebSocket.OPEN) ws.close()
     this.setState('idle')

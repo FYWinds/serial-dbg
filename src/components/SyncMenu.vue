@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ExportFormat } from '../log/export'
-import type { SyncState } from '../sync/rustpad'
+import type { SyncMode, SyncState } from '../sync/rustpad'
 
 const props = defineProps<{
   state: SyncState
+  mode: SyncMode | null
   detail: string
   pageUrl: string | null
   urlError: string | null
@@ -19,7 +20,7 @@ const emit = defineEmits<{ push: []; pull: []; stop: [] }>()
 const url = defineModel<string>('url', { required: true })
 const format = defineModel<ExportFormat>('format', { required: true })
 const scope = defineModel<'visible' | 'all'>('scope', { required: true })
-const live = defineModel<boolean>('live', { required: true })
+const continuous = defineModel<boolean>('continuous', { required: true })
 
 const FORMATS: { id: ExportFormat; label: string }[] = [
   { id: 'text', label: 'Text' },
@@ -91,20 +92,48 @@ const pulledAt = computed(() => {
       </div>
 
       <label class="toggle">
-        <input v-model="live" type="checkbox" />
+        <input v-model="continuous" type="checkbox" :disabled="active" />
         <span>
-          Bidirectional sync
-          <em>the newest change on either side overwrites the other</em>
+          Keep syncing
+          <em>off runs once; on stays connected until Stop</em>
         </span>
       </label>
 
+      <p class="hint">
+        Push rejects remote edits; pull never uploads local changes.
+      </p>
+
       <div class="actions">
-        <button class="primary" :disabled="busy || !url" @click="emit('push')">
-          {{ live ? 'Local first' : 'Push now' }}
+        <button
+          :class="{ primary: mode === 'push' }"
+          :disabled="busy || !url"
+          @click="emit('push')"
+        >
+          {{
+            mode === 'push'
+              ? continuous
+                ? 'Pushing'
+                : 'Pushing once'
+              : continuous
+                ? 'Start pushing'
+                : 'Push once'
+          }}
           <span class="n">{{ lineCount }} line{{ lineCount === 1 ? '' : 's' }}</span>
         </button>
-        <button :disabled="busy || !url" @click="emit('pull')">
-          {{ live ? 'Rustpad first' : 'Pull now' }}
+        <button
+          :class="{ primary: mode === 'pull' }"
+          :disabled="busy || !url"
+          @click="emit('pull')"
+        >
+          {{
+            mode === 'pull'
+              ? continuous
+                ? 'Pulling'
+                : 'Pulling once'
+              : continuous
+                ? 'Start pulling'
+                : 'Pull once'
+          }}
         </button>
         <button class="stop" :disabled="!active" @click="emit('stop')">Stop</button>
       </div>
@@ -267,19 +296,24 @@ summary.error .dot {
   color: var(--danger);
 }
 
+
 .toggle {
   display: flex;
   align-items: flex-start;
   gap: 6px;
   font-size: 12px;
   cursor: pointer;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
 .toggle input {
   accent-color: var(--accent);
   margin-top: 2px;
   cursor: pointer;
+}
+
+.toggle input:disabled {
+  cursor: not-allowed;
 }
 
 .toggle em {

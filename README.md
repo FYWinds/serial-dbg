@@ -108,34 +108,48 @@ you can click to filter on.
 - **Copy** — filtered or all, as displayed text, to the clipboard.
 - **Download** — `.log` (text), `.json` (includes every parsed field), `.csv`,
   or raw (ANSI escapes preserved). Filtered and full scopes are separate items.
-- **Sync** — exchange the same formats with a [rustpad](https://github.com/ekzhang/rustpad)
-  document, so a log can be published, pulled into the viewer, or kept in sync
-  in both directions. See below.
+- **Rustpad** — exchange the same formats with a
+  [rustpad](https://github.com/ekzhang/rustpad) document in one selected
+  direction. See below.
 
-## Rustpad sync
+## Rustpad one-way sync
 
 Paste a document URL (`https://pad.example.com/#my-log`) and pick a format and
-scope, exactly like Download. **Push now** overwrites the document once;
-**Pull now** replaces the local log once. Enable **Bidirectional sync**, then
-choose **Local first** or **Rustpad first** to resolve the initial contents.
-After that, each local log change overwrites Rustpad and each remote edit
-atomically replaces the local log. Serial bursts are debounced before upload.
+scope, exactly like Download. Without **Keep syncing**, the buttons perform one
+operation and disconnect:
+
+- **Push once** clears the Rustpad document, publishes the current local log,
+  waits for acknowledgement, then disconnects.
+- **Pull once** replaces the local log with the current Rustpad document, then
+  disconnects without uploading anything.
+
+Enable **Keep syncing** to keep the selected direction active until **Stop**:
+
+- **Push sync** makes the local log authoritative. Later local changes are
+  uploaded; if another client edits Rustpad, that edit is discarded by clearing
+  the document and publishing the current local log again.
+- **Pull sync** only receives. Every later remote edit atomically replaces the
+  local log. Local changes are never uploaded.
+
+Continuous mode keeps the WebSocket open and reconnects after a connection
+loss. Serial bursts in push mode are debounced before upload.
 
 If the URL has no `#id`, one is generated the way rustpad's own frontend does,
 and the full URL is written back into the field so it can be opened or shared.
 A sub-path deployment (`https://host/pad/#doc`) works — the socket endpoint is
 resolved relative to the path, matching rustpad's client.
 
-The format applies in both directions. Text and raw documents accept arbitrary
-lines. JSON and CSV documents must follow the corresponding exported schema; an
-invalid remote document stops synchronization without replacing the local log.
+The selected format is used in that direction. Text and raw documents accept
+arbitrary lines when pulled. JSON and CSV documents must follow the corresponding
+exported schema; an invalid remote document stops pulling without replacing the
+local log.
 
 Some details that matter in practice:
 
-- **Updates use OT.** The viewer keeps a mirror of the server's document. When
-  the selected log has only grown, it sends `retain(n) + insert(new text)`;
-  every other local change replaces the whole document. Remote operations are
-  applied to the mirror before they overwrite the local log.
+- **Updates use OT.** The viewer keeps a mirror of the server's document.
+  Ordinary local growth uses `retain(n) + insert(new text)`. In push mode, every
+  remote edit instead produces `delete(all) + insert(local text)`. Pull mode
+  applies remote operations to the mirror before replacing the local log.
 - **Lengths are counted in Unicode code points**, which is what the server
   expects — an emoji is one character to rustpad but two to JavaScript. Getting
   this wrong silently corrupts every subsequent edit.
@@ -144,8 +158,8 @@ Some details that matter in practice:
   trimmed to the newest lines that fit, with a header saying how many were
   dropped. If the server ignores an edit anyway, the panel reports it after a
   10 s timeout instead of looking successful.
-- The connection retries with backoff while bidirectional sync is on, and
-  reports the failure once it gives up.
+- The connection retries with backoff only while **Keep syncing** is checked,
+  and reports the failure once it gives up.
 
 ## Other behaviour worth knowing
 

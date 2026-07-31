@@ -23,6 +23,7 @@ import {
   countChars,
   fitToLimit,
   parseRustpadUrl,
+  type SyncMode,
   type SyncState,
 } from './sync/rustpad'
 import {
@@ -234,7 +235,6 @@ function download(format: ExportFormat, scope: 'visible' | 'all'): void {
 const syncUrl = ref(saved.syncUrl ?? '')
 const syncFormat = ref<ExportFormat>(saved.syncFormat ?? 'text')
 const syncScope = ref<'visible' | 'all'>(saved.syncScope ?? 'visible')
-const syncLive = ref(false)
 const syncState = ref<SyncState>('idle')
 const syncDetail = ref('')
 const syncUrlError = ref<string | null>(null)
@@ -247,9 +247,8 @@ const syncLastPush = ref<{
 } | null>(null)
 const syncLastPull = ref<{ chars: number; lines: number; at: number } | null>(null)
 
-type SyncDirection = 'push' | 'pull'
-let syncInitialDirection: SyncDirection = 'push'
-let applyingRemoteDocument = false
+const syncContinuous = ref(false)
+const syncMode = ref<SyncMode | null>(null)
 
 /** Set by the last render of the payload, reported after the push lands. */
 let lastFit = { truncated: false, droppedLines: 0 }
@@ -267,17 +266,25 @@ const sync = new RustpadSync({
       truncated: lastFit.truncated,
       droppedLines: lastFit.droppedLines,
     }
-    if (!syncLive.value && syncInitialDirection === 'push') sync.disconnect()
+    if (syncMode.value === 'push' && !syncContinuous.value) {
+      syncMode.value = null
+      sync.disconnect()
+    }
   },
-  onDocument: (document, initial) => {
-    if ((initial && syncInitialDirection === 'push') || (!initial && !syncLive.value)) return
+  onDocument: (document) => {
+    if (syncMode.value === 'push') {
+      // Local-authoritative mode never imports remote edits. Force a delete of
+      // the entire pad before publishing the current local payload.
+      sync.overwrite(syncPayload())
+      return
+    }
+    if (syncMode.value !== 'pull') return
 
     try {
       const imported = deserialize(document, syncFormat.value, {
         timestamps: showTime.value,
         levels: showLevel.value,
       })
-      applyingRemoteDocument = true
       store.replace(imported)
       selectedEntry.value = null
       syncLastPull.value = {
@@ -285,19 +292,19 @@ const sync = new RustpadSync({
         lines: imported.length,
         at: Date.now(),
       }
+      // Pull mode adopts the remote mirror but never publishes local changes.
+      sync.adoptDocument(document)
+      if (!syncContinuous.value) {
+        syncMode.value = null
+        sync.disconnect()
+      }
     } catch (err) {
+      syncMode.value = null
       sync.disconnect()
-      syncLive.value = false
       syncState.value = 'error'
       syncDetail.value =
         `Rustpad document not applied: ${err instanceof Error ? err.message : String(err)}`
-      return
-    } finally {
-      applyingRemoteDocument = false
     }
-    if (syncLive.value) sync.adoptDocument(document)
-
-    if (!syncLive.value && syncInitialDirection === 'pull') sync.disconnect()
   },
 })
 
@@ -314,14 +321,17 @@ function syncPayload(): string {
   return fitted.text
 }
 
-function scheduleSyncPush(): void {
-  if (!syncLive.value || syncState.value === 'idle') return
+function scheduleLocalPush(): void {
+  if (!syncContinuous.value || syncMode.value !== 'push' || syncState.value === 'idle') return
   if (syncDebounce !== null) clearTimeout(syncDebounce)
   // Serialising the whole log is not cheap; coalesce bursts of new lines.
-  syncDebounce = window.setTimeout(() => sync.push(syncPayload()), 1200)
+  syncDebounce = window.setTimeout(() => {
+    syncDebounce = null
+    if (syncContinuous.value && syncMode.value === 'push') sync.push(syncPayload())
+  }, 1200)
 }
 
-function startSync(direction: SyncDirection): void {
+function startSync(mode: SyncMode): void {
   syncUrlError.value = null
   let target
   try {
@@ -337,23 +347,30 @@ function startSync(direction: SyncDirection): void {
   syncPageUrl.value = target.pageUrl
   syncLastPush.value = null
   syncLastPull.value = null
-  syncInitialDirection = direction
+  syncMode.value = mode
+  if (syncDebounce !== null) {
+    clearTimeout(syncDebounce)
+    syncDebounce = null
+  }
 
-  sync.connect(target)
-  if (direction === 'push') sync.push(syncPayload())
+  sync.connect(target, syncContinuous.value)
+  if (mode === 'push') sync.overwrite(syncPayload())
 }
 
 function stopSync(): void {
-  syncLive.value = false
+  syncMode.value = null
+  if (syncDebounce !== null) {
+    clearTimeout(syncDebounce)
+    syncDebounce = null
+  }
   sync.disconnect()
   syncDetail.value = ''
 }
 
 let syncDebounce: number | null = null
 
-// Live mode: local changes overwrite Rustpad; remote operations replace the
-// local log through `onDocument`. The synchronous flush lets a remote replace
-// suppress its own watcher notification, preventing an echo loop.
+// Continuous push watches local changes. Pull mode never publishes, and
+// unchecked one-shot operations ignore later local mutations.
 watch(
   [
     () => store.contentVersion.value,
@@ -363,10 +380,7 @@ watch(
     showTime,
     showLevel,
   ],
-  () => {
-    if (!applyingRemoteDocument) scheduleSyncPush()
-  },
-  { flush: 'sync' },
+  () => scheduleLocalPush(),
 )
 
 function selectEntry(entry: LogEntry): void {
@@ -504,10 +518,11 @@ function formatBytes(n: number): string {
         @download="download"
       />
       <SyncMenu
+        :mode="syncMode"
         v-model:url="syncUrl"
         v-model:format="syncFormat"
         v-model:scope="syncScope"
-        v-model:live="syncLive"
+        v-model:continuous="syncContinuous"
         :state="syncState"
         :detail="syncDetail"
         :page-url="syncPageUrl"
