@@ -253,6 +253,10 @@ const syncMode = ref<SyncMode | null>(null)
 /** Set by the last render of the payload, reported after the push lands. */
 let lastFit = { truncated: false, droppedLines: 0 }
 
+const PULL_EMPTY_SETTLE_MS = 1200
+let pullSettleTimer: number | null = null
+let lastPulledDocument: string | null = null
+
 const sync = new RustpadSync({
   onState: (next, detail) => {
     syncState.value = next
@@ -271,42 +275,96 @@ const sync = new RustpadSync({
       sync.disconnect()
     }
   },
-  onDocument: (document) => {
+  onDocument: (document, initial) => {
     if (syncMode.value === 'push') {
       // Local-authoritative mode never imports remote edits. Force a delete of
       // the entire pad before publishing the current local payload.
       sync.overwrite(syncPayload())
       return
     }
-    if (syncMode.value !== 'pull') return
+    if (syncMode.value === 'pull') receivePulledDocument(document, initial)
+  },
+})
 
-    try {
-      const imported = deserialize(document, syncFormat.value, {
-        timestamps: showTime.value,
-        levels: showLevel.value,
-      })
-      store.replace(imported)
-      selectedEntry.value = null
-      syncLastPull.value = {
-        chars: countChars(document),
-        lines: imported.length,
-        at: Date.now(),
-      }
-      // Pull mode adopts the remote mirror but never publishes local changes.
-      sync.adoptDocument(document)
-      if (!syncContinuous.value) {
+function clearPendingPull(): void {
+  if (pullSettleTimer === null) return
+  clearTimeout(pullSettleTimer)
+  pullSettleTimer = null
+}
+
+function applyPulledDocument(document: string): boolean {
+  if (document === lastPulledDocument) return true
+
+  try {
+    const imported = deserialize(document, syncFormat.value, {
+      timestamps: showTime.value,
+      levels: showLevel.value,
+    })
+    const previousEntries = store.entries.value
+    const selected = selectedEntry.value
+    const selectedIndex = selected
+      ? previousEntries.findIndex((entry) => entry.id === selected.id)
+      : -1
+
+    store.replace(imported)
+
+    if (selected) {
+      const entries = store.entries.value
+      const matchesSelected = (entry: LogEntry) =>
+        entry.raw === selected.raw &&
+        entry.text === selected.text &&
+        entry.source === selected.source
+      const samePosition = entries[selectedIndex]
+      selectedEntry.value =
+        samePosition && matchesSelected(samePosition)
+          ? samePosition
+          : (entries.find(matchesSelected) ?? null)
+    }
+
+    syncLastPull.value = {
+      chars: countChars(document),
+      lines: imported.length,
+      at: Date.now(),
+    }
+    lastPulledDocument = document
+    return true
+  } catch (err) {
+    clearPendingPull()
+    syncMode.value = null
+    sync.disconnect()
+    syncState.value = 'error'
+    syncDetail.value =
+      `Rustpad document not applied: ${err instanceof Error ? err.message : String(err)}`
+    return false
+  }
+}
+
+function receivePulledDocument(document: string, initial: boolean): void {
+  // Pull mode adopts the remote mirror but never publishes local changes.
+  sync.adoptDocument(document)
+
+  // An empty pad has no History message. Wait a little longer before accepting
+  // an empty initial snapshot so delayed history cannot make Pull once clear
+  // the local log and disconnect before the real contents arrive.
+  if (initial && document === '') {
+    clearPendingPull()
+    pullSettleTimer = window.setTimeout(() => {
+      pullSettleTimer = null
+      if (syncMode.value !== 'pull') return
+      if (applyPulledDocument(document) && !syncContinuous.value) {
         syncMode.value = null
         sync.disconnect()
       }
-    } catch (err) {
-      syncMode.value = null
-      sync.disconnect()
-      syncState.value = 'error'
-      syncDetail.value =
-        `Rustpad document not applied: ${err instanceof Error ? err.message : String(err)}`
-    }
-  },
-})
+    }, PULL_EMPTY_SETTLE_MS)
+    return
+  }
+
+  clearPendingPull()
+  if (applyPulledDocument(document) && !syncContinuous.value) {
+    syncMode.value = null
+    sync.disconnect()
+  }
+}
 
 function syncPayload(): string {
   const entries = syncScope.value === 'all' ? store.entries.value : store.visible.value
@@ -348,6 +406,8 @@ function startSync(mode: SyncMode): void {
   syncLastPush.value = null
   syncLastPull.value = null
   syncMode.value = mode
+  clearPendingPull()
+  if (mode === 'pull') lastPulledDocument = null
   if (syncDebounce !== null) {
     clearTimeout(syncDebounce)
     syncDebounce = null
@@ -359,6 +419,7 @@ function startSync(mode: SyncMode): void {
 
 function stopSync(): void {
   syncMode.value = null
+  clearPendingPull()
   if (syncDebounce !== null) {
     clearTimeout(syncDebounce)
     syncDebounce = null
@@ -465,6 +526,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKey)
   if (uptimeTimer !== null) clearInterval(uptimeTimer)
   if (syncDebounce !== null) clearTimeout(syncDebounce)
+  clearPendingPull()
   if (supported) {
     navigator.serial.removeEventListener('connect', refreshPorts)
     navigator.serial.removeEventListener('disconnect', refreshPorts)

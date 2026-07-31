@@ -15,19 +15,35 @@ const SOURCES: { id: LogSource; label: string; title: string }[] = [
   { id: 'sys', label: 'SYS', title: 'Local status messages' },
 ]
 
+const FACET_VALUE_LIMIT = 40
+
 const visibleFacets = computed(() => {
-  const q = keyFilter.value.trim().toLowerCase()
-  const all = props.store.facets.value
-  if (!q) return all
-  return all.filter(
-    (f) =>
-      f.key.toLowerCase().includes(q) ||
-      f.values.some((v) => v.value.toLowerCase().includes(q)),
-  )
+  const q = keyFilter.value.trim().toLocaleLowerCase()
+
+  return props.store.facets.value.flatMap((facet) => {
+    let matchingValues = facet.values
+    if (q) {
+      const valueMatches = facet.values.filter((value) =>
+        value.value.toLocaleLowerCase().includes(q),
+      )
+      if (valueMatches.length) {
+        matchingValues = valueMatches
+      } else if (!facet.key.toLocaleLowerCase().includes(q)) {
+        return []
+      }
+    }
+
+    // Keep selected values reachable outside a search even when they fall
+    // beyond the normal display cap. Filtering preserves alphabetical order.
+    const values = matchingValues.filter(
+      (value, index) => index < FACET_VALUE_LIMIT || (!q && value.selected),
+    )
+    return [{ ...facet, values, visibleDistinct: matchingValues.length }]
+  })
 })
 
 function isOpen(key: string, index: number): boolean {
-  return expanded.value[key] ?? index < 6
+  return expanded.value[key] ?? (keyFilter.value.trim() ? true : index < 6)
 }
 
 function toggleOpen(key: string, index: number): void {
@@ -113,7 +129,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
         v-model="keyFilter"
         class="key-search"
         type="text"
-        placeholder="Filter keys…"
+        placeholder="Filter keys or values…"
         spellcheck="false"
       />
 
@@ -130,7 +146,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
             <span v-if="selectedCount(facet.key)" class="badge">
               {{ selectedCount(facet.key) }}
             </span>
-            <span class="num">{{ facet.distinct }}</span>
+            <span class="num">{{ facet.visibleDistinct }}</span>
           </button>
 
           <ul v-if="isOpen(facet.key, index)" class="values">
@@ -145,9 +161,8 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
                 <span class="num">{{ v.count }}</span>
               </label>
             </li>
-            <li v-if="facet.distinct > facet.values.length" class="more">
-              +{{ facet.distinct - facet.values.length }} more — narrow with the
-              key filter
+            <li v-if="facet.visibleDistinct > facet.values.length" class="more">
+              +{{ facet.visibleDistinct - facet.values.length }} more — narrow the filter
             </li>
           </ul>
         </div>

@@ -82,10 +82,12 @@ purpose — embedded logs are rarely consistent — and recognises:
 | Source locations | `main.go:42` → `file` + `line` |
 | pid / tid | `[1841:1902]` |
 
-Discovered keys become facets in the left panel — each key lists its values with
-counts, and ticking values filters the log. Values of the same key OR together;
-different keys AND. Keys with runaway cardinality are skipped, since they are
-identifiers rather than categories.
+Discovered keys become facets in the left panel — each key lists its values
+alphabetically with counts, and ticking values filters the log. **Filter keys or
+values** matches facet names and narrows each matching facet to only the value
+checkboxes that match. Values of the same key OR together; different keys AND.
+Keys with runaway cardinality are skipped, since they are identifiers rather
+than categories.
 
 When nothing explicit is found, the level falls back to scanning for words like
 `failed`, `timeout` or `deprecated`, so unstructured lines still colour usefully.
@@ -130,6 +132,8 @@ Enable **Keep syncing** to keep the selected direction active until **Stop**:
   the document and publishing the current local log again.
 - **Pull sync** only receives. Every later remote edit atomically replaces the
   local log. Local changes are never uploaded.
+  Pull updates preserve active filters and the selected detail when that line
+  still exists in the new document.
 
 Continuous mode keeps the WebSocket open and reconnects after a connection
 loss. Serial bursts in push mode are debounced before upload.

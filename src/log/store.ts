@@ -31,8 +31,10 @@ export interface Facet {
 
 /** Beyond this many distinct values a key is an identifier, not a category. */
 const MAX_FACET_CARDINALITY = 500
-/** Only the top N values per key make it into the panel. */
-const FACET_TOP_N = 40
+const FACET_VALUE_COLLATOR = new Intl.Collator(undefined, {
+  sensitivity: 'base',
+  numeric: true,
+})
 /**
  * Keys that are never worth faceting: every line has a different value, so
  * they would just push the useful keys down the panel. They stay in `fields`
@@ -84,21 +86,50 @@ export function createLogStore() {
     return { id: nextId++, ts: Date.now(), raw, text, level, source, fields }
   }
 
-  function makeImportedEntry(imported: ImportedLogEntry): LogEntry {
+  function sameFields(
+    left: Record<string, string>,
+    right: Record<string, string>,
+  ): boolean {
+    const keys = Object.keys(left)
+    if (keys.length !== Object.keys(right).length) return false
+    return keys.every((key) => left[key] === right[key])
+  }
+
+  function makeImportedEntry(
+    imported: ImportedLogEntry,
+    previous?: LogEntry,
+  ): LogEntry {
     const source = imported.source ?? 'rx'
     const text = imported.text ?? (source === 'rx' ? stripAnsi(imported.raw) : imported.raw)
     const parsed =
       source === 'rx'
         ? parseLine(text)
         : { level: (source === 'sys' ? 'notice' : 'debug') as LogLevel, fields: {} }
+    const level = imported.level ?? parsed.level
+    const fields = imported.fields ?? parsed.fields
+    const importedTs =
+      imported.ts !== undefined && Number.isFinite(imported.ts) ? imported.ts : undefined
+
+    if (
+      previous &&
+      previous.raw === imported.raw &&
+      previous.text === text &&
+      previous.level === level &&
+      previous.source === source &&
+      (importedTs === undefined || previous.ts === importedTs) &&
+      sameFields(previous.fields, fields)
+    ) {
+      return previous
+    }
+
     return {
       id: nextId++,
-      ts: imported.ts !== undefined && Number.isFinite(imported.ts) ? imported.ts : Date.now(),
+      ts: importedTs ?? Date.now(),
       raw: imported.raw,
       text,
-      level: imported.level ?? parsed.level,
+      level,
       source,
-      fields: imported.fields ?? parsed.fields,
+      fields,
     }
   }
 
@@ -178,16 +209,16 @@ export function createLogStore() {
       flushHandle = null
     }
     pending = []
+    const previous = entries.slice()
     entries.length = 0
     facetIndex.clear()
     highCardinalityKeys.clear()
-    fieldFilters.value = new Map()
     for (const level of LOG_LEVELS) levelCounts[level] = 0
 
     const overflow = Math.max(0, imported.length - maxLines.value)
     droppedCount.value = overflow
     for (let i = overflow; i < imported.length; i++) {
-      const entry = makeImportedEntry(imported[i])
+      const entry = makeImportedEntry(imported[i], previous[i - overflow])
       entries.push(entry)
       levelCounts[entry.level]++
       indexFacets(entry, 1)
@@ -318,17 +349,12 @@ export function createLogStore() {
         total += count
         values.push({ value, count, selected: selected?.has(value) ?? false })
       }
-      // Selected values always stay visible so a filter can be turned off again.
-      values.sort((a, b) =>
-        a.selected !== b.selected
-          ? Number(b.selected) - Number(a.selected)
-          : b.count - a.count || a.value.localeCompare(b.value),
-      )
+      values.sort((a, b) => FACET_VALUE_COLLATOR.compare(a.value, b.value))
       out.push({
         key,
         total,
         distinct: bucket.size,
-        values: values.slice(0, FACET_TOP_N),
+        values,
       })
     }
     out.sort((a, b) => b.total - a.total || a.key.localeCompare(b.key))
