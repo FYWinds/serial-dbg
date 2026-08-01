@@ -22,6 +22,9 @@ export const LOG_LEVELS: LogLevel[] = [
 /** Where a line came from: read from the device, sent by us, or locally generated. */
 export type LogSource = 'rx' | 'tx' | 'sys'
 
+export type ConnectionTransport = 'serial' | 'websocket'
+export const DEFAULT_WEBSOCKET_URL = 'ws://127.0.0.1:4523'
+
 export interface LogEntry {
   /** Monotonic, never reused. Used as the render key and for search anchoring. */
   id: number

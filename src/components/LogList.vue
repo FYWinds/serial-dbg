@@ -136,7 +136,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
       <div v-if="!total" class="empty">
         <p>No log lines yet.</p>
         <p class="hint">
-          Connect a serial port to start capturing, or adjust the filters if
+          Connect a transport to start capturing, or adjust the filters if
           lines are being hidden.
         </p>
       </div>

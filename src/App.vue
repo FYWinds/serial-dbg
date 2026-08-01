@@ -16,7 +16,9 @@ import {
   serialize,
   type ExportFormat,
 } from './log/export'
+import type { ConnectionEvents } from './serial/ConnectionEvents'
 import { SerialConnection, isSerialSupported } from './serial/SerialConnection'
+import { WebSocketConnection } from './serial/WebSocketConnection'
 import {
   RustpadSync,
   RustpadUrlError,
@@ -29,8 +31,10 @@ import {
 import {
   DEFAULT_PORT_CONFIG,
   DEFAULT_RECONNECT,
+  DEFAULT_WEBSOCKET_URL,
   LINE_ENDING_BYTES,
   type ConnectionState,
+  type ConnectionTransport,
   type InputSignals,
   type LineEnding,
   type LogEntry,
@@ -39,9 +43,13 @@ import {
 } from './types'
 
 const STORAGE_KEY = 'uart3dbg.prefs.v1'
+const SERIAL_UNSUPPORTED_MESSAGE =
+  'This browser has no Web Serial API. Select WebSocket, or use desktop Chrome or Edge.'
 
 interface Prefs {
   config: PortConfig
+  transport: ConnectionTransport
+  webSocketUrl: string
   signals: OutputSignals
   showTime: boolean
   showLevel: boolean
@@ -64,7 +72,10 @@ function loadPrefs(): Partial<Prefs> {
 const saved = loadPrefs()
 
 const store = createLogStore()
-const supported = isSerialSupported()
+const serialSupported = isSerialSupported()
+const transport = ref<ConnectionTransport>(saved.transport ?? 'serial')
+const webSocketUrl = ref(saved.webSocketUrl ?? DEFAULT_WEBSOCKET_URL)
+const supported = computed(() => transport.value === 'websocket' || serialSupported)
 
 const config = reactive<PortConfig>({ ...DEFAULT_PORT_CONFIG, ...saved.config })
 // DTR + RTS asserted by default: that is what gtkterm's "port open" does, and
@@ -100,7 +111,7 @@ const banner = ref<string | null>(null)
 
 const selectedEntry = ref<LogEntry | null>(null)
 
-const connection = new SerialConnection({
+const connectionEvents: ConnectionEvents = {
   onLines: (lines) => store.append(lines, 'rx'),
   onSystem: (message) => store.appendSystem(message),
   onState: (next, detail) => {
@@ -115,16 +126,32 @@ const connection = new SerialConnection({
     rxBytes.value = rx
     txBytes.value = tx
   },
-})
+}
+
+const serialConnection = new SerialConnection(connectionEvents)
+const webSocketConnection = new WebSocketConnection(connectionEvents)
+const activeConnection = computed(() =>
+  transport.value === 'serial' ? serialConnection : webSocketConnection,
+)
 
 const connected = computed(() => state.value === 'connected')
+
+watch(transport, (next) => {
+  if (next === 'serial' && !serialSupported) {
+    banner.value = SERIAL_UNSUPPORTED_MESSAGE
+  } else if (banner.value === SERIAL_UNSUPPORTED_MESSAGE) {
+    banner.value = null
+  }
+})
 
 // Push the retry policy down as soon as it changes, so toggling it mid-session
 // applies to the next drop rather than the next manual connect.
 watch(
   [autoReconnect, reconnectInterval],
   ([enabled, intervalMs]) => {
-    connection.setReconnect({ ...DEFAULT_RECONNECT, enabled, intervalMs })
+    const options = { ...DEFAULT_RECONNECT, enabled, intervalMs }
+    serialConnection.setReconnect(options)
+    webSocketConnection.setReconnect(options)
   },
   { immediate: true },
 )
@@ -138,7 +165,7 @@ const activeMatchId = computed<number | null>(() => {
 // ── connection actions ───────────────────────────────────
 
 async function refreshPorts(): Promise<void> {
-  ports.value = await connection.listGrantedPorts()
+  ports.value = await serialConnection.listGrantedPorts()
   if (selectedIndex.value >= ports.value.length) {
     selectedIndex.value = ports.value.length - 1
   }
@@ -147,7 +174,7 @@ async function refreshPorts(): Promise<void> {
 
 async function pickPort(): Promise<void> {
   try {
-    const port = await connection.requestPort()
+    const port = await serialConnection.requestPort()
     if (!port) return
     await refreshPorts()
     const index = ports.value.indexOf(port)
@@ -160,37 +187,48 @@ async function pickPort(): Promise<void> {
 }
 
 async function connect(): Promise<void> {
-  const port = ports.value[selectedIndex.value]
-  if (!port) {
-    await pickPort()
-    return
+  if (transport.value === 'serial') {
+    const port = ports.value[selectedIndex.value]
+    if (!port) {
+      await pickPort()
+      return
+    }
   }
+
   banner.value = null
   try {
-    await connection.connect(port, config, outputSignals)
+    if (transport.value === 'serial') {
+      const port = ports.value[selectedIndex.value]
+      if (!port) return
+      await serialConnection.connect(port, config, outputSignals)
+    } else {
+      await webSocketConnection.connect(webSocketUrl.value)
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    banner.value = `Could not open the port: ${message}`
-    store.appendSystem(`Failed to open port: ${message}`)
+    banner.value = `Could not connect: ${message}`
+    store.appendSystem(`Connection failed: ${message}`)
   }
 }
 
 async function disconnect(): Promise<void> {
-  await connection.disconnect()
+  await activeConnection.value.disconnect()
 }
 
 async function toggleSignal(line: 'dataTerminalReady' | 'requestToSend'): Promise<void> {
   outputSignals[line] = !outputSignals[line]
-  if (connected.value) await connection.applySignals(outputSignals)
+  if (connected.value && transport.value === 'serial') {
+    await serialConnection.applySignals(outputSignals)
+  }
 }
 
 async function sendBreak(): Promise<void> {
-  await connection.sendBreak()
+  if (transport.value === 'serial') await serialConnection.sendBreak()
 }
 
 async function send(text: string, ending: LineEnding): Promise<void> {
   try {
-    await connection.write(text + LINE_ENDING_BYTES[ending])
+    await activeConnection.value.write(text + LINE_ENDING_BYTES[ending])
     if (echoSent.value) store.appendSent(text)
   } catch (err) {
     store.appendSystem(`Send failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -453,6 +491,8 @@ function selectEntry(entry: LogEntry): void {
 watch(
   [
     config,
+    transport,
+    webSocketUrl,
     outputSignals,
     showTime,
     showLevel,
@@ -466,6 +506,8 @@ watch(
   () => {
     const prefs: Prefs = {
       config: { ...config },
+      transport: transport.value,
+      webSocketUrl: webSocketUrl.value,
       signals: { ...outputSignals, break: false },
       showTime: showTime.value,
       showLevel: showLevel.value,
@@ -502,14 +544,13 @@ onMounted(async () => {
     // Handle for poking at the viewer from the console without a device attached.
     ;(window as unknown as Record<string, unknown>).__uart3dbg = store
   }
-  if (!supported) {
-    banner.value =
-      'This browser has no Web Serial API. Use desktop Chrome, Edge or Opera, over HTTPS or localhost.'
-    return
+  if (serialSupported) {
+    await refreshPorts()
+    navigator.serial.addEventListener('connect', refreshPorts)
+    navigator.serial.addEventListener('disconnect', refreshPorts)
+  } else if (transport.value === 'serial') {
+    banner.value = SERIAL_UNSUPPORTED_MESSAGE
   }
-  await refreshPorts()
-  navigator.serial.addEventListener('connect', refreshPorts)
-  navigator.serial.addEventListener('disconnect', refreshPorts)
 
   uptimeTimer = window.setInterval(() => {
     if (!connectedSince.value) {
@@ -527,11 +568,12 @@ onBeforeUnmount(() => {
   if (uptimeTimer !== null) clearInterval(uptimeTimer)
   if (syncDebounce !== null) clearTimeout(syncDebounce)
   clearPendingPull()
-  if (supported) {
+  if (serialSupported) {
     navigator.serial.removeEventListener('connect', refreshPorts)
     navigator.serial.removeEventListener('disconnect', refreshPorts)
   }
-  connection.dispose()
+  serialConnection.dispose()
+  webSocketConnection.dispose()
   sync.dispose()
 })
 
@@ -547,6 +589,8 @@ function formatBytes(n: number): string {
     <ConnectionBar
       v-model:auto-reconnect="autoReconnect"
       v-model:reconnect-interval="reconnectInterval"
+      v-model:transport="transport"
+      v-model:web-socket-url="webSocketUrl"
       :state="state"
       :detail="stateDetail"
       :config="config"

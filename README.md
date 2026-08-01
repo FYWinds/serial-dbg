@@ -1,8 +1,8 @@
 # uart3dbg
 
-A browser-based serial log viewer. Connects straight to a UART device over the
-Web Serial API — no backend, no agent, no native build. Vue 3 + TypeScript +
-Vite, static output.
+A browser-based UART log viewer with Web Serial and WebSocket transports. It
+connects directly from the browser — no application backend or native build.
+Vue 3 + TypeScript + Vite, static output.
 
 Built for staring at embedded log output: it parses structure out of whatever
 the device prints, turns the discovered keys into click-to-filter facets, and
@@ -14,16 +14,16 @@ pnpm dev      # http://localhost:5173
 pnpm build    # static bundle in dist/
 ```
 
-## Browser requirements
+## Connection modes
 
-The Web Serial API only exists in **desktop Chrome, Edge and Opera**, and only
-in a **secure context** — `https://` or `localhost`. Firefox and Safari do not
-implement it; the app shows a banner and stays inert there.
+**WebSocket** works in current desktop browsers. For this project's QEMU UART3,
+select WebSocket and connect to `ws://127.0.0.1:4523`. Run the viewer through
+`pnpm dev`; an HTTPS deployment cannot connect to an unencrypted `ws://` endpoint.
 
-`pnpm preview` and `pnpm dev` both serve on localhost, so they qualify. If you
-deploy the `dist/` bundle somewhere, it must be over HTTPS.
+**Web Serial** requires desktop Chrome, Edge or Opera in a secure context
+(`https://` or `localhost`). Firefox and Safari do not implement it.
 
-## About `/dev/ttyS1`
+## Web Serial device selection
 
 A web page cannot open a device by path. There is no API that takes
 `/dev/ttyS1`, and there is no way around it: the browser requires the user to
@@ -41,7 +41,7 @@ group:
 sudo usermod -aG dialout "$USER"   # log out and back in
 ```
 
-## About "port open"
+## Web Serial control signals
 
 In gtkterm, *port open* is not a command you transmit — it is the **control
 signal panel**: opening the port asserts the DTR and RTS lines. A lot of boards
@@ -177,13 +177,11 @@ Some details that matter in practice:
   bytes are kept for the raw export.
 - Unplugging the device is detected and reported; the port list refreshes on
   hotplug.
-- **Auto-reconnect.** Tick **Auto** in the toolbar and the viewer re-opens the
-  same port on a fixed interval (2/5/10/30 s) after any unexpected loss, until
-  the device comes back. It reports the first failure and then stays quiet, so
-  a device that is away for an hour does not fill the log. The status shows
-  which attempt is pending, and the button becomes **Stop retrying**.
-  Disconnecting by hand always cancels the schedule — an explicit disconnect is
-  never second-guessed.
+- **Auto-reconnect.** Tick **Auto** to reconnect the selected serial port or
+  WebSocket endpoint on a fixed interval (2/5/10/30 s) after an unexpected
+  loss. It reports the first failure and then stays quiet. The status shows the
+  pending attempt, and the button becomes **Stop retrying**. Disconnecting by
+  hand always cancels the schedule.
 - **Line faults are recoverable.** Web Serial reports a break condition,
   framing/parity error or buffer overrun by erroring the read stream, but the
   port stays usable — a fresh reader resumes it. Since a board being reset or
@@ -220,11 +218,10 @@ For a subdomain, point a CNAME record at `<owner>.github.io` (not at the
 sdbg   CNAME   fywinds.github.io
 ```
 
-**HTTPS is not optional here.** The Web Serial API only exists in a secure
-context, so the site is useless over plain HTTP. GitHub issues a Let's Encrypt
-certificate automatically, but it can only do so once the DNS record resolves
-to GitHub directly. Behind a proxy (Cloudflare's orange cloud, for instance)
-the validation never completes.
+**HTTPS is required for Web Serial.** GitHub issues a Let's Encrypt certificate
+only while the DNS record resolves directly; a proxy can block validation. For
+QEMU's unencrypted `ws://127.0.0.1:4523` endpoint, use the local `pnpm dev`
+server instead.
 
 So on Cloudflare: create the record as **DNS only / grey cloud**, wait for the
 certificate (usually a few minutes), then enforce HTTPS:
@@ -250,7 +247,9 @@ gh api repos/<owner>/<repo>/pages --jq '{cname, status, https_enforced}'
 ```
 src/
   serial/
-    SerialConnection.ts  port lifecycle, read loop, control signals
+    ConnectionEvents.ts  events shared by both transports
+    SerialConnection.ts  Web Serial lifecycle, read loop, control signals
+    WebSocketConnection.ts  WebSocket lifecycle, binary frames, reconnect
     lineSplitter.ts      byte stream → lines (handles \r\n split across reads)
   log/
     parser.ts            heuristic level + key/value extraction

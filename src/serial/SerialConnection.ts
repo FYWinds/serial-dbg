@@ -1,27 +1,14 @@
-import { LineSplitter } from './lineSplitter'
 import { DEFAULT_RECONNECT } from '../types'
 import type {
   ConnectionState,
-  InputSignals,
   OutputSignals,
   PortConfig,
   ReconnectOptions,
 } from '../types'
+import { IDLE_INPUT_SIGNALS } from './ConnectionEvents'
+import type { ConnectionEvents } from './ConnectionEvents'
+import { LineSplitter } from './lineSplitter'
 
-export interface SerialEvents {
-  onLines: (lines: string[]) => void
-  onState: (state: ConnectionState, detail?: string) => void
-  onSystem: (message: string) => void
-  onInputSignals: (signals: InputSignals) => void
-  onBytes: (rx: number, tx: number) => void
-}
-
-const IDLE_INPUT_SIGNALS: InputSignals = {
-  clearToSend: false,
-  dataSetReady: false,
-  dataCarrierDetect: false,
-  ringIndicator: false,
-}
 
 /**
  * Line-level faults, which Web Serial reports by erroring the read stream.
@@ -86,7 +73,7 @@ export class SerialConnection {
 
   state: ConnectionState = 'disconnected'
 
-  private events: SerialEvents
+  private events: ConnectionEvents
   /** Overridable so tests do not have to wait out the real deadline. */
   private giveUpAfterMs: number
 
@@ -100,7 +87,7 @@ export class SerialConnection {
   private reconnectTimer: number | null = null
   private reconnectAttempt = 0
 
-  constructor(events: SerialEvents, giveUpAfterMs = READ_FAULT_GIVE_UP_MS) {
+  constructor(events: ConnectionEvents, giveUpAfterMs = READ_FAULT_GIVE_UP_MS) {
     this.events = events
     this.giveUpAfterMs = giveUpAfterMs
     if (isSerialSupported()) {
