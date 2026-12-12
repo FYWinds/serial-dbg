@@ -23,6 +23,7 @@ const emit = defineEmits<{
   'reset-filters': []
 }>()
 
+const isDev = import.meta.env.DEV
 const ROW_HEIGHT = 22
 /** Rows rendered above and below the viewport to absorb fast scrolling. */
 const OVERSCAN = 12
@@ -163,7 +164,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
             Connect via <strong>Web Serial</strong> or <strong>WebSocket</strong> above to stream live
             logs with automatic key extraction, facet filtering, and syntax highlighting.
           </p>
-          <div class="empty-actions">
+          <div v-if="isDev" class="empty-actions">
             <button type="button" class="primary" @click="emit('load-sample')">
               <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
                 <path d="M5 3.5 12.5 8 5 12.5v-9Z" fill="currentColor" stroke-linejoin="round" />

@@ -9,7 +9,6 @@ import LogDetail from './components/LogDetail.vue'
 import SendBar from './components/SendBar.vue'
 import SyncMenu from './components/SyncMenu.vue'
 import { createLogStore } from './log/store'
-import { loadSampleSession, loadStressSession } from './log/sampleLogs'
 import {
   copyToClipboard,
   deserialize,
@@ -261,11 +260,15 @@ function clearLog(): void {
   selectedEntry.value = null
 }
 
-function loadSampleLogs(): void {
+async function loadSampleLogs(): Promise<void> {
+  if (!import.meta.env.DEV) return
+  const { loadSampleSession } = await import('./log/sampleLogs')
   loadSampleSession(store)
 }
 
-function loadStressLogs(): void {
+async function loadStressLogs(): Promise<void> {
+  if (!import.meta.env.DEV) return
+  const { loadStressSession } = await import('./log/sampleLogs')
   loadStressSession(store, 2500)
 }
 
@@ -578,8 +581,11 @@ onMounted(async () => {
     const win = window as unknown as Record<string, unknown>
     win.__uart3dbg = store
     win.__uart3dbgSeed = {
-      sample: () => loadSampleSession(store),
-      stress: (count = 2500) => loadStressSession(store, count),
+      sample: () => loadSampleLogs(),
+      stress: async (count = 2500) => {
+        const { loadStressSession } = await import('./log/sampleLogs')
+        loadStressSession(store, count)
+      },
     }
   }
   if (serialSupported) {

@@ -11,7 +11,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 
-**[Try it live at sdbg.fyw.fyi →](https://sdbg.fyw.fyi)** *(click **Load sample session** to explore without a device attached)*
+**[Open live app at sdbg.fyw.fyi →](https://sdbg.fyw.fyi)**
 
 <br />
 
@@ -54,10 +54,11 @@ pnpm dev      # http://localhost:5173
 pnpm build    # type-check (vue-tsc) + static production bundle in dist/
 ```
 
-In development mode (`pnpm dev`), the log store is exposed at `window.__uart3dbg` so you can push synthetic lines from DevTools without hardware:
+In development mode (`pnpm dev`), the empty state includes one-click **Load sample session** / **Stress test (2.5k lines)** seed buttons, and DevTools exposes `window.__uart3dbg` and `window.__uart3dbgSeed`:
 
 ```js
 window.__uart3dbg.append(['[INFO] boot: ready baud=115200 status=ok'])
+window.__uart3dbgSeed.stress(5000)
 ```
 
 ---
