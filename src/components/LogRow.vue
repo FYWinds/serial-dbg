@@ -37,7 +37,9 @@ const LEVEL_ABBR: Record<string, string> = {
     :class="[`src-${entry.source}`, `lvl-${entry.level}`, { selected }]"
   >
     <span v-if="showTime" class="gutter time">{{ time }}</span>
-    <span v-if="showLevel" class="gutter level">{{ LEVEL_ABBR[entry.level] }}</span>
+    <span v-if="showLevel" class="gutter level">
+      <span class="lvl-pill">{{ LEVEL_ABBR[entry.level] }}</span>
+    </span>
     <span v-if="entry.source !== 'rx'" class="mark">{{
       entry.source === 'tx' ? '»' : '·'
     }}</span>
@@ -64,39 +66,77 @@ const LEVEL_ABBR: Record<string, string> = {
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0;
   display: flex;
-  align-items: stretch;
-  padding-right: 24px;
-  cursor: default;
+  align-items: center;
+  padding-right: 28px;
+  cursor: pointer;
   border-left: 2px solid transparent;
 }
 
 .row:hover {
-  background: #1c212a;
+  background: var(--row-hover);
+}
+
+.row.lvl-warn {
+  background: var(--row-warn-bg);
+}
+
+.row.lvl-error {
+  background: var(--row-error-bg);
+}
+
+.row.lvl-fatal {
+  background: var(--row-fatal-bg);
+  border-left-color: var(--level-fatal);
 }
 
 .row.selected {
-  background: #223047;
+  background: var(--row-selected);
   border-left-color: var(--accent);
 }
 
 .gutter {
   flex: none;
   color: var(--fg-faint);
-  padding: 0 8px 0 4px;
+  padding: 0 9px 0 8px;
   user-select: none;
-  border-right: 1px solid #22272f;
-  margin-right: 8px;
+  border-right: 1px solid var(--border);
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+}
+
+.gutter.time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .gutter.level {
-  font-weight: 600;
-  letter-spacing: 0.3px;
+  padding: 0 6px;
+  margin-right: 10px;
+}
+
+.gutter.time:last-of-type {
+  margin-right: 10px;
+}
+
+.lvl-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .mark {
   flex: none;
   width: 14px;
   color: var(--fg-faint);
+  font-weight: 600;
 }
 
 .text {
@@ -112,10 +152,9 @@ const LEVEL_ABBR: Record<string, string> = {
 .lvl-error .gutter.level { color: var(--level-error); }
 .lvl-fatal .gutter.level { color: var(--level-fatal); }
 
-.lvl-warn .text .t-plain { color: #f5d99b; }
+.lvl-warn .text .t-plain { color: var(--row-warn-plain); }
 .lvl-error .text .t-plain,
-.lvl-fatal .text .t-plain { color: #ffb3ad; }
-.lvl-fatal { background: #2a1618; }
+.lvl-fatal .text .t-plain { color: var(--row-error-plain); }
 
 .src-tx .text { color: var(--accent); font-style: italic; }
 .src-tx .mark { color: var(--accent); }
@@ -148,7 +187,8 @@ const LEVEL_ABBR: Record<string, string> = {
 
 .hit {
   background: var(--hit-bg);
-  border-radius: 2px;
+  border-radius: 3px;
+  padding: 0 1px;
 }
 
 .hit.active {

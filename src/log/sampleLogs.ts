@@ -1,0 +1,31 @@
+/**
+ * Realistic embedded / UART sample lines so visitors can test parsing,
+ * facet extraction, search, and highlighting without a device attached.
+ */
+export const SAMPLE_LOG_LINES: string[] = [
+  '[   0.004120] [INFO] boot: ESP32-S3 rev=v0.2 cpu=240MHz flash=16MB mode=QIO',
+  '[   0.018402] [INFO] hal: clock_init status=ok freq_mhz=240 vdd_mv=3312',
+  '[   0.042915] [DEBUG] i2c: bus=0 sda=8 scl=9 freq=400000 probe=0x3c,0x76',
+  '[   0.067304] [INFO] sensor: BME280 detected addr=0x76 chip_id=0x60 bus=i2c0',
+  '[   0.112840] [INFO] wifi: station_init mac=a4:cf:12:8b:4e:01 region=US',
+  '[   0.298114] [NOTICE] net: dhcp_bound ip=192.168.1.42 gw=192.168.1.1 rssi=-54',
+  'I/MqttClient: connected broker=mqtts://broker.sdbg.fyw.fyi:8883 client_id=node-04 tls=true',
+  'level=info subsystem=scheduler caller=main.c:148 task=telemetry period_ms=1000 msg="task started"',
+  'level=debug subsystem=adc caller=sensor.c:89 channel=3 raw=0x0a4f mv=1842',
+  '{"level":"info","subsystem":"telemetry","sensor":"bme280","temp_c":24.6,"humidity":48.2,"pressure_hpa":1013.4}',
+  '[   1.205019] [INFO] sensor: sample temp_c=24.6 humidity=48.2 bus=i2c0 status=ok',
+  '[   1.482311] [WARN] power: vbat_mv=3490 threshold_mv=3500 subsystem=pmic action=throttle',
+  'W/WifiDriver: beacon_missed count=3 rssi=-78 channel=6 ap=a4:cf:12:00:11:22',
+  'level=warn subsystem=storage caller=flash.c:312 wear_pct=84 sector=0x04f0 msg="approaching erase limit"',
+  '{"level":"info","subsystem":"ota","version":"2.4.1","url":"https://sdbg.fyw.fyi/fw/node-04.bin","sha256":"9f86d081"}',
+  '[   2.011744] [DEBUG] dma: rx_ring used=128 cap=4096 overflows=0 subsystem=uart3',
+  '[   2.340188] [ERROR] i2c: nack_timeout addr=0x3c bus=i2c0 retries=3 caller=oled.c:204',
+  'E/MqttClient: publish_failed topic=sensors/node-04/env err=ETIMEDOUT retries=2 broker=192.168.1.10',
+  '{"level":"error","subsystem":"sensor","sensor":"bme280","err":"crc_mismatch","raw":"0xdeadbeef"}',
+  '[   2.890412] [INFO] i2c: bus_recovery status=ok bus=i2c0 recovered_ms=14',
+  '[   3.105992] [NOTICE] net: reconnect_ok ip=192.168.1.42 rssi=-58 latency_ms=12',
+  'level=info subsystem=telemetry caller=pub.c:77 topic=sensors/node-04/env bytes=142 status=ok',
+  '[   3.440812] [TRACE] uart3: tx_fifo=0 rx_fifo=14 baud=115200 parity=none',
+  '[   3.812400] [FATAL] watchdog: task_stuck task=ota_verify timeout_ms=5000 pc=0x40083c24 caller=wdt.c:61',
+  '[   3.813004] [INFO] boot: warm_reset reason=task_wdt crash_count=1 subsystem=pmic',
+]

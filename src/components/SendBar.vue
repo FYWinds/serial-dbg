@@ -53,25 +53,34 @@ function onKeydown(e: KeyboardEvent): void {
 
 <template>
   <div class="send-bar">
-    <span class="prompt">›</span>
-    <input
-      v-model="text"
-      type="text"
-      :disabled="!connected"
-      :placeholder="
-        connected ? 'Type a command and press Enter  (↑/↓ for history)' : 'Not connected'
-      "
-      spellcheck="false"
-      autocomplete="off"
-      @keydown="onKeydown"
-    />
-    <select v-model="ending" :disabled="!connected" title="Line ending appended on send">
+    <div class="input-wrap" :class="{ disabled: !connected }">
+      <span class="prompt" aria-hidden="true">TX</span>
+      <input
+        v-model="text"
+        type="text"
+        :disabled="!connected"
+        :placeholder="
+          connected
+            ? 'Send command and press Enter  (↑ / ↓ for history)'
+            : 'Connect a serial port or WebSocket to transmit'
+        "
+        spellcheck="false"
+        autocomplete="off"
+        @keydown="onKeydown"
+      />
+    </div>
+    <select v-model="ending" class="ending" :disabled="!connected" title="Line ending appended on send">
       <option value="crlf">CR+LF</option>
       <option value="lf">LF</option>
       <option value="cr">CR</option>
       <option value="none">None</option>
     </select>
-    <button class="primary" :disabled="!connected || !text" @click="send">Send</button>
+    <button type="button" class="primary send-btn" :disabled="!connected || !text" @click="send">
+      <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M14 2 7 9M14 2l-4.2 12-2.4-5.2L2 6.4 14 2Z" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      Send
+    </button>
   </div>
 </template>
 
@@ -79,28 +88,75 @@ function onKeydown(e: KeyboardEvent): void {
 .send-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 7px;
+  padding: 7px 12px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
 }
 
-.prompt {
-  font-family: var(--mono);
-  font-size: 15px;
-  color: var(--accent);
-  flex: none;
+.input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  height: 30px;
+  padding: 0 9px 0 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
-.send-bar input {
+.input-wrap:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--accent-glow);
+}
+
+.input-wrap.disabled {
+  opacity: 0.65;
+}
+
+.prompt {
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  background: var(--accent-dim);
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex: none;
+  user-select: none;
+}
+
+.input-wrap input {
   flex: 1;
+  height: 28px;
+  border: none;
+  background: transparent;
+  padding: 0;
   font-family: var(--mono);
   font-size: 12px;
 }
 
-.send-bar select {
+.input-wrap input:focus {
+  box-shadow: none;
+}
+
+.ending {
+  font-family: var(--mono);
   font-size: 11px;
-  padding: 4px 6px;
   flex: none;
+}
+
+.send-btn {
+  padding: 0 13px;
+}
+
+.send-btn .ic {
+  width: 13px;
+  height: 13px;
 }
 </style>

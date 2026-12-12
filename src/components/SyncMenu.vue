@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { ExportFormat } from '../log/export'
 import type { SyncMode, SyncState } from '../sync/rustpad'
 
@@ -22,11 +22,14 @@ const format = defineModel<ExportFormat>('format', { required: true })
 const scope = defineModel<'visible' | 'all'>('scope', { required: true })
 const continuous = defineModel<boolean>('continuous', { required: true })
 
+const open = ref(false)
+const root = ref<HTMLElement | null>(null)
+
 const FORMATS: { id: ExportFormat; label: string }[] = [
-  { id: 'text', label: 'Text' },
+  { id: 'text', label: 'Text (.log)' },
   { id: 'json', label: 'JSON' },
   { id: 'csv', label: 'CSV' },
-  { id: 'raw', label: 'Raw' },
+  { id: 'raw', label: 'Raw (ANSI)' },
 ]
 
 const busy = computed(() => props.state === 'connecting')
@@ -49,18 +52,51 @@ const pulledAt = computed(() => {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 })
+
+function onDocPointerDown(e: MouseEvent): void {
+  if (!open.value) return
+  if (root.value && !root.value.contains(e.target as Node)) open.value = false
+}
+
+function onDocKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape' && open.value) open.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('keydown', onDocKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('keydown', onDocKeydown)
+})
 </script>
 
 <template>
-  <details class="sync-menu">
-    <summary :class="state">
+  <div ref="root" class="sync-menu">
+    <button
+      type="button"
+      class="sync-trigger"
+      :class="[state, { open }]"
+      title="Rustpad one-way sync"
+      @click="open = !open"
+    >
       <span class="dot" />
-      Sync ▾
-    </summary>
+      <span>Sync</span>
+      <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="m4.5 6.5 3.5 3.5 3.5-3.5" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </button>
 
-    <div class="panel" @click.stop>
+    <div v-if="open" class="panel" @click.stop>
+      <div class="panel-header">
+        <span class="panel-title">Rustpad Sync</span>
+        <span class="state-badge" :class="state">{{ state }}</span>
+      </div>
+
       <label class="row">
-        <span class="label">Rustpad URL</span>
+        <span class="label">Document URL</span>
         <input
           v-model="url"
           type="url"
@@ -72,7 +108,7 @@ const pulledAt = computed(() => {
       </label>
       <p v-if="urlError" class="error">{{ urlError }}</p>
       <p v-else class="hint">
-        Paste the document URL. Without a <code>#id</code> one is generated.
+        Paste any Rustpad URL. Omit <code>#id</code> to generate a new pad.
       </p>
 
       <div class="row split">
@@ -91,20 +127,21 @@ const pulledAt = computed(() => {
         </label>
       </div>
 
-      <label class="toggle">
+      <label class="toggle" :class="{ disabled: active }">
         <input v-model="continuous" type="checkbox" :disabled="active" />
         <span>
-          Keep syncing
-          <em>off runs once; on stays connected until Stop</em>
+          <strong>Keep syncing</strong>
+          <em>Off runs once; on stays connected until Stop</em>
         </span>
       </label>
 
       <p class="hint">
-        Push rejects remote edits; pull never uploads local changes.
+        Push overwrites remote edits; pull replaces the local log without uploading.
       </p>
 
       <div class="actions">
         <button
+          type="button"
           :class="{ primary: mode === 'push' }"
           :disabled="busy || !url"
           @click="emit('push')"
@@ -113,14 +150,15 @@ const pulledAt = computed(() => {
             mode === 'push'
               ? continuous
                 ? 'Pushing'
-                : 'Pushing once'
+                : 'Pushing…'
               : continuous
-                ? 'Start pushing'
+                ? 'Start push'
                 : 'Push once'
           }}
-          <span class="n">{{ lineCount }} line{{ lineCount === 1 ? '' : 's' }}</span>
+          <span class="n">{{ lineCount }}</span>
         </button>
         <button
+          type="button"
           :class="{ primary: mode === 'pull' }"
           :disabled="busy || !url"
           @click="emit('pull')"
@@ -129,13 +167,15 @@ const pulledAt = computed(() => {
             mode === 'pull'
               ? continuous
                 ? 'Pulling'
-                : 'Pulling once'
+                : 'Pulling…'
               : continuous
-                ? 'Start pulling'
+                ? 'Start pull'
                 : 'Pull once'
           }}
         </button>
-        <button class="stop" :disabled="!active" @click="emit('stop')">Stop</button>
+        <button type="button" class="danger stop" :disabled="!active" @click="emit('stop')">
+          Stop
+        </button>
       </div>
 
       <p v-if="detail" class="status" :class="state">{{ detail }}</p>
@@ -143,7 +183,7 @@ const pulledAt = computed(() => {
       <p v-if="lastPush" class="status ok">
         Pushed {{ lastPush.chars.toLocaleString() }} chars at {{ pushedAt }}
         <template v-if="lastPush.truncated">
-          — oldest {{ lastPush.droppedLines.toLocaleString() }} lines trimmed to fit
+          — oldest {{ lastPush.droppedLines.toLocaleString() }} lines trimmed
         </template>
       </p>
 
@@ -153,10 +193,13 @@ const pulledAt = computed(() => {
       </p>
 
       <a v-if="pageUrl" class="open" :href="pageUrl" target="_blank" rel="noopener noreferrer">
-        Open document ↗
+        Open document
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M6 3.5h6.5V10M12.5 3.5 6 10" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </a>
     </div>
-  </details>
+  </div>
 </template>
 
 <style scoped>
@@ -164,31 +207,11 @@ const pulledAt = computed(() => {
   position: relative;
 }
 
-summary {
-  list-style: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
+.sync-trigger {
   gap: 6px;
-  font-size: 13px;
-  color: var(--fg);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  padding: 4px 10px;
-  white-space: nowrap;
 }
 
-summary::-webkit-details-marker {
-  display: none;
-}
-
-summary:hover {
-  background: #2a303a;
-  border-color: #4a5462;
-}
-
-summary .dot {
+.sync-trigger .dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -196,25 +219,40 @@ summary .dot {
   flex: none;
 }
 
-summary.connected {
-  border-color: var(--ok);
+.sync-trigger .chev {
+  width: 11px;
+  height: 11px;
+  color: var(--fg-faint);
+  transition: transform 0.14s ease;
 }
 
-summary.connected .dot {
+.sync-trigger.open .chev {
+  transform: rotate(180deg);
+}
+
+.sync-trigger.connected {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: var(--ok-dim);
+  color: var(--ok);
+}
+
+.sync-trigger.connected .dot {
   background: var(--ok);
   box-shadow: 0 0 6px var(--ok);
 }
 
-summary.connecting .dot {
+.sync-trigger.connecting .dot {
   background: var(--level-warn);
   animation: pulse 0.9s ease-in-out infinite;
 }
 
-summary.error {
-  border-color: var(--danger);
+.sync-trigger.error {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
 }
 
-summary.error .dot {
+.sync-trigger.error .dot {
   background: var(--danger);
 }
 
@@ -226,27 +264,65 @@ summary.error .dot {
 
 .panel {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 6px);
   right: 0;
-  z-index: 20;
-  width: 340px;
-  padding: 10px;
-  background: var(--bg-elevated);
+  z-index: 30;
+  width: 356px;
+  padding: 14px;
+  background: var(--bg-popover);
   border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+  border-radius: 10px;
+  box-shadow: var(--shadow-popover);
   cursor: default;
+  animation: pop-in 0.12s ease-out;
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.panel-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.state-badge {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  color: var(--fg-faint);
+  border: 1px solid var(--border);
+}
+
+.state-badge.connected {
+  color: var(--ok);
+  background: var(--ok-dim);
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.state-badge.error {
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
 }
 
 .row {
   display: block;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
 }
 
 .row.split {
   display: flex;
   gap: 8px;
-  margin: 8px 0;
+  margin: 10px 0;
 }
 
 .field {
@@ -256,11 +332,12 @@ summary.error .dot {
 
 .label {
   display: block;
-  font-size: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.04em;
   color: var(--fg-faint);
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .panel input[type='url'],
@@ -279,41 +356,54 @@ summary.error .dot {
 
 .hint,
 .error {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   font-size: 11px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--fg-faint);
 }
 
 .hint code {
   font-family: var(--mono);
   background: var(--bg-input);
-  padding: 0 3px;
-  border-radius: 2px;
+  border: 1px solid var(--border);
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--fg-dim);
 }
 
 .error {
-  color: var(--danger);
+  color: var(--danger-fg);
 }
-
 
 .toggle {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
+  gap: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   font-size: 12px;
   cursor: pointer;
-  margin-bottom: 8px;
+}
+
+.toggle.disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }
 
 .toggle input {
-  accent-color: var(--accent);
+  width: 14px;
+  height: 14px;
   margin-top: 2px;
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
-.toggle input:disabled {
-  cursor: not-allowed;
+.toggle strong {
+  font-weight: 600;
+  color: var(--fg);
 }
 
 .toggle em {
@@ -321,6 +411,7 @@ summary.error .dot {
   font-style: normal;
   font-size: 11px;
   color: var(--fg-faint);
+  margin-top: 1px;
 }
 
 .actions {
@@ -330,37 +421,71 @@ summary.error .dot {
 
 .actions button {
   flex: 1;
-  justify-content: center;
+}
+
+.actions .stop {
+  flex: 0 0 auto;
+  padding: 0 12px;
 }
 
 .actions .n {
   font-family: var(--mono);
   font-size: 10px;
-  opacity: 0.75;
-  margin-left: 5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
 }
 
 .status {
   margin: 8px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   font-size: 11px;
   line-height: 1.4;
   color: var(--fg-dim);
 }
 
 .status.error {
-  color: var(--danger);
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger-fg);
 }
 
 .status.ok {
+  background: var(--ok-dim);
+  border-color: rgba(52, 211, 153, 0.3);
   color: var(--ok);
 }
 
 .open {
-  display: inline-block;
-  margin-top: 8px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--accent);
-  font-family: var(--mono);
-  word-break: break-all;
+  text-decoration: none;
+}
+
+.open svg {
+  width: 12px;
+  height: 12px;
+}
+
+.open:hover {
+  text-decoration: underline;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 </style>

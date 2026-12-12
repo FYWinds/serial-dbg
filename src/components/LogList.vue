@@ -6,6 +6,7 @@ import type { LogEntry } from '../types'
 
 const props = defineProps<{
   entries: readonly LogEntry[]
+  totalCount: number
   hitsFor: (entry: LogEntry, isActiveLine: boolean) => HitRange[]
   activeMatchId: number | null
   selectedId: number | null
@@ -16,9 +17,11 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [entry: LogEntry]
   'follow-change': [following: boolean]
+  'load-sample': []
+  'reset-filters': []
 }>()
 
-const ROW_HEIGHT = 20
+const ROW_HEIGHT = 22
 /** Rows rendered above and below the viewport to absorb fast scrolling. */
 const OVERSCAN = 12
 
@@ -133,17 +136,60 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
           />
         </div>
       </div>
+
       <div v-if="!total" class="empty">
-        <p>No log lines yet.</p>
-        <p class="hint">
-          Connect a transport to start capturing, or adjust the filters if
-          lines are being hidden.
-        </p>
+        <div v-if="!totalCount" class="empty-card">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <rect x="3" y="4" width="18" height="16" rx="3" />
+              <path d="m7.5 9.5 3 2.5-3 2.5M12.5 14.5h4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <h3>Ready to capture serial output</h3>
+          <p class="hint">
+            Connect via <strong>Web Serial</strong> or <strong>WebSocket</strong> above to stream live
+            logs with automatic key extraction, facet filtering, and syntax highlighting.
+          </p>
+          <div class="empty-actions">
+            <button type="button" class="primary" @click="emit('load-sample')">
+              <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M8 2.5 9.6 6l3.9.4-2.9 2.6.8 3.8L8 10.9 4.6 12.8l.8-3.8-2.9-2.6L6.4 6 8 2.5Z" stroke-linejoin="round" />
+              </svg>
+              Load sample logs
+            </button>
+          </div>
+          <div class="shortcuts">
+            <span><kbd>⌘F</kbd> Search</span>
+            <span><kbd>⌘K</kbd> Clear</span>
+            <span><kbd>⌥</kbd> + Click level to isolate</span>
+            <span><kbd>Esc</kbd> Close detail</span>
+          </div>
+        </div>
+
+        <div v-else class="empty-card">
+          <div class="empty-icon muted">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+              <path d="M4 5h16l-6 7.2V19l-4-2v-4.8L4 5Z" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <h3>All {{ totalCount.toLocaleString() }} lines filtered out</h3>
+          <p class="hint">
+            Your active level, facet, search, or exclude filters are hiding every line in the buffer.
+          </p>
+          <div class="empty-actions">
+            <button type="button" class="primary" @click="emit('reset-filters')">
+              Reset all filters
+            </button>
+          </div>
+        </div>
       </div>
     </div>
 
-    <button v-if="!following && total" class="follow-btn" @click="enableFollow">
-      ↓ Follow tail
+    <button v-if="!following && total" type="button" class="primary follow-btn" @click="enableFollow">
+      <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M8 3v9.5m0 0-3.5-3.5M8 12.5 11.5 9" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      Follow tail
     </button>
   </div>
 </template>
@@ -182,35 +228,104 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
   position: absolute;
   inset: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  color: var(--fg-faint);
-  pointer-events: none;
+  padding: 24px;
 }
 
-.empty p {
-  margin: 0;
-}
-
-.empty .hint {
-  font-size: 12px;
-  max-width: 340px;
+.empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   text-align: center;
+  max-width: 480px;
+  padding: 28px 28px 24px;
+  border-radius: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  margin-bottom: 14px;
+}
+
+.empty-icon.muted {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg-dim);
+}
+
+.empty-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.empty-card h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.empty-card .hint {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+}
+
+.empty-card .hint strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.empty-actions .ic,
+.follow-btn .ic {
+  width: 13px;
+  height: 13px;
+}
+
+.shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+.shortcuts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .follow-btn {
   position: absolute;
-  right: 24px;
+  right: 22px;
   bottom: 16px;
-  background: var(--accent-dim);
-  border-color: var(--accent);
-  color: #fff;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
-}
-
-.follow-btn:hover {
-  background: var(--accent);
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
 }
 </style>

@@ -22,29 +22,34 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 
 <template>
   <div class="signals">
-    <span class="label" title="Outgoing control lines — asserted when the port opens">
+    <span class="group-label" title="Outgoing control lines — asserted when the port opens">
       OUT
     </span>
     <button
+      type="button"
       class="line out"
       :class="{ on: output.dataTerminalReady }"
-      title="Data Terminal Ready — this is the line gtkterm asserts on 'port open'"
+      title="Data Terminal Ready — asserted on port open"
       @click="emit('toggle', 'dataTerminalReady')"
     >
+      <span class="led" />
       DTR
     </button>
     <button
+      type="button"
       class="line out"
       :class="{ on: output.requestToSend }"
       title="Request To Send"
       @click="emit('toggle', 'requestToSend')"
     >
+      <span class="led" />
       RTS
     </button>
     <button
+      type="button"
       class="line brk"
       :disabled="!connected"
-      title="Send a break condition (TX held low for 250ms)"
+      title="Send a 250ms break condition (TX held low)"
       @click="emit('break')"
     >
       BRK
@@ -52,7 +57,7 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 
     <span class="sep" />
 
-    <span class="label" title="Incoming control lines, polled twice a second">IN</span>
+    <span class="group-label" title="Incoming control lines, polled twice a second">IN</span>
     <span
       v-for="l in INPUT_LINES"
       :key="l.key"
@@ -60,6 +65,7 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
       :class="{ on: connected && input[l.key] }"
       :title="l.title"
     >
+      <span class="led" />
       {{ l.label }}
     </span>
   </div>
@@ -67,39 +73,65 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 
 <style scoped>
 .signals {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 2px 6px;
+  gap: 2px;
+  height: 30px;
+  padding: 0 5px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
-.label {
-  font-size: 9px;
+.group-label {
+  font-size: 8.5px;
   font-weight: 700;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.05em;
   color: var(--fg-faint);
-  margin-right: 2px;
+  margin-right: 1px;
+  user-select: none;
 }
 
 .line {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  height: 20px;
+  padding: 0 3.5px;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
-  letter-spacing: 0.3px;
-  padding: 2px 5px;
-  border-radius: 3px;
-  border: 1px solid var(--border-strong);
-  background: transparent;
-  color: var(--off);
+  letter-spacing: 0.01em;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-faint);
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.led {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--off);
+  flex: none;
+  transition:
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .line.on {
-  color: #0e1116;
+  color: var(--ok);
+  background: var(--ok-dim);
+  border-color: rgba(52, 211, 153, 0.36);
+}
+
+.line.on .led {
   background: var(--ok);
-  border-color: var(--ok);
+  box-shadow: 0 0 6px var(--ok);
 }
 
 .line.out {
@@ -107,25 +139,44 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 }
 
 .line.out:hover {
-  border-color: var(--fg-faint);
+  border-color: var(--border-hover);
+  color: var(--fg);
+}
+
+.line.out.on:hover {
+  color: var(--ok);
+  border-color: var(--ok);
 }
 
 .line.in {
   cursor: default;
-  /* Read-only indicators, so no hover affordance. */
-  opacity: 0.9;
+  background: transparent;
+}
+
+.line.in.on {
+  background: var(--ok-dim);
+}
+
+.line.brk {
+  padding: 0 6px;
 }
 
 .line.brk:hover:not(:disabled) {
-  color: var(--danger);
-  border-color: var(--danger);
-  background: transparent;
+  color: var(--danger-fg);
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
 }
 
 .sep {
   width: 1px;
   height: 14px;
   background: var(--border-strong);
-  margin: 0 4px;
+  margin: 0 3px;
+}
+
+@media (max-width: 1280px) {
+  .group-label {
+    display: none;
+  }
 }
 </style>

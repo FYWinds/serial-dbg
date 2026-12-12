@@ -9,6 +9,7 @@ import LogDetail from './components/LogDetail.vue'
 import SendBar from './components/SendBar.vue'
 import SyncMenu from './components/SyncMenu.vue'
 import { createLogStore } from './log/store'
+import { SAMPLE_LOG_LINES } from './log/sampleLogs'
 import {
   copyToClipboard,
   deserialize,
@@ -59,6 +60,8 @@ interface Prefs {
   syncScope: 'visible' | 'all'
   autoReconnect: boolean
   reconnectInterval: number
+  theme: 'dark' | 'light'
+  showFilters: boolean
 }
 
 function loadPrefs(): Partial<Prefs> {
@@ -76,6 +79,19 @@ const serialSupported = isSerialSupported()
 const transport = ref<ConnectionTransport>(saved.transport ?? 'serial')
 const webSocketUrl = ref(saved.webSocketUrl ?? DEFAULT_WEBSOCKET_URL)
 const supported = computed(() => transport.value === 'websocket' || serialSupported)
+
+const theme = ref<'dark' | 'light'>(saved.theme === 'light' ? 'light' : 'dark')
+const showFilters = ref(saved.showFilters ?? true)
+
+watch(
+  theme,
+  (next) => {
+    document.documentElement.dataset.theme = next
+    const meta = document.querySelector('meta[name="theme-color"]')
+    if (meta) meta.setAttribute('content', next === 'dark' ? '#0c0f15' : '#f8fafc')
+  },
+  { immediate: true },
+)
 
 const config = reactive<PortConfig>({ ...DEFAULT_PORT_CONFIG, ...saved.config })
 // DTR + RTS asserted by default: that is what gtkterm's "port open" does, and
@@ -242,6 +258,11 @@ function clearLog(): void {
   store.clear()
   selectedEntry.value = null
   if (n) store.appendSystem(`Cleared ${n.toLocaleString()} lines`)
+}
+
+function loadSampleLogs(): void {
+  store.appendSystem('Loaded sample embedded UART session')
+  store.append(SAMPLE_LOG_LINES, 'rx')
 }
 
 async function copy(scope: 'visible' | 'all'): Promise<void> {
@@ -502,6 +523,8 @@ watch(
     syncScope,
     autoReconnect,
     reconnectInterval,
+    theme,
+    showFilters,
   ],
   () => {
     const prefs: Prefs = {
@@ -517,6 +540,8 @@ watch(
       syncScope: syncScope.value,
       autoReconnect: autoReconnect.value,
       reconnectInterval: reconnectInterval.value,
+      theme: theme.value,
+      showFilters: showFilters.value,
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
   },
@@ -599,20 +624,43 @@ function formatBytes(n: number): string {
       :output-signals="outputSignals"
       :input-signals="inputSignals"
       :supported="supported"
+      :theme="theme"
       @connect="connect"
       @disconnect="disconnect"
       @pick-port="pickPort"
       @select-port="selectedIndex = $event"
       @toggle-signal="toggleSignal"
       @send-break="sendBreak"
+      @toggle-theme="theme = theme === 'dark' ? 'light' : 'dark'"
     />
 
-    <p v-if="banner" class="banner">
-      {{ banner }}
-      <button class="close" @click="banner = null">✕</button>
-    </p>
+    <div v-if="banner" class="banner" role="alert">
+      <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 5v3.5M8 11h.01" stroke-linecap="round" />
+      </svg>
+      <span>{{ banner }}</span>
+      <button type="button" class="close" aria-label="Dismiss" @click="banner = null">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke-linecap="round" />
+        </svg>
+      </button>
+    </div>
 
     <div class="toolbar">
+      <button
+        type="button"
+        class="icon-btn sidebar-toggle"
+        :class="{ active: showFilters }"
+        :title="showFilters ? 'Hide filter sidebar' : 'Show filter sidebar'"
+        @click="showFilters = !showFilters"
+      >
+        <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+          <rect x="2" y="2.5" width="12" height="11" rx="2" />
+          <path d="M6 2.5v11" />
+        </svg>
+      </button>
+
       <SearchBar :store="store" />
       <ActionBar
         v-model:show-time="showTime"
@@ -644,15 +692,18 @@ function formatBytes(n: number): string {
     </div>
 
     <div class="main">
-      <FilterPanel :store="store" />
+      <FilterPanel v-if="showFilters" :store="store" />
       <LogList
         :entries="store.visible.value"
+        :total-count="store.totalCount.value"
         :hits-for="store.hitsFor"
         :active-match-id="activeMatchId"
         :selected-id="selectedEntry?.id ?? null"
         :show-time="showTime"
         :show-level="showLevel"
         @select="selectEntry"
+        @load-sample="loadSampleLogs"
+        @reset-filters="store.resetFilters()"
       />
     </div>
 
@@ -668,30 +719,61 @@ function formatBytes(n: number): string {
     <SendBar :connected="connected" @send="send" />
 
     <footer class="status">
-      <span class="item">
+      <span class="item mono">
         <b>{{ store.visible.value.length.toLocaleString() }}</b>
         <template v-if="store.visible.value.length !== store.totalCount.value">
           / {{ store.totalCount.value.toLocaleString() }}
         </template>
         lines
       </span>
-      <span v-if="store.droppedCount.value" class="item warn" title="Ring buffer overflow">
+
+      <span v-if="store.droppedCount.value" class="item warn mono" title="Ring buffer overflow">
         {{ store.droppedCount.value.toLocaleString() }} dropped
       </span>
-      <span v-if="store.activeFilterCount.value" class="item accent">
+
+      <button
+        v-if="store.activeFilterCount.value"
+        type="button"
+        class="status-pill"
+        title="Click to reset active filters"
+        @click="store.resetFilters()"
+      >
         {{ store.activeFilterCount.value }} filter{{
           store.activeFilterCount.value === 1 ? '' : 's'
         }}
-        active
-      </span>
+        active ×
+      </button>
+
       <span class="spacer" />
+
       <label class="item toggle" title="Echo transmitted lines into the log">
         <input v-model="echoSent" type="checkbox" />
         Echo TX
       </label>
-      <span class="item mono" title="Bytes received">↓ {{ formatBytes(rxBytes) }}</span>
-      <span class="item mono" title="Bytes transmitted">↑ {{ formatBytes(txBytes) }}</span>
-      <span v-if="uptime" class="item mono" title="Connected for">⏱ {{ uptime }}</span>
+
+      <span class="sep" />
+
+      <span class="item mono" title="Bytes received">
+        <span class="rx-arrow">↓</span> {{ formatBytes(rxBytes) }}
+      </span>
+      <span class="item mono" title="Bytes transmitted">
+        <span class="tx-arrow">↑</span> {{ formatBytes(txBytes) }}
+      </span>
+      <span v-if="uptime" class="item mono" title="Connected duration">
+        {{ uptime }}
+      </span>
+
+      <span class="sep" />
+
+      <a
+        class="item host-link"
+        href="https://sdbg.fyw.fyi"
+        target="_blank"
+        rel="noopener noreferrer"
+        title="Live deployment"
+      >
+        sdbg.fyw.fyi
+      </a>
     </footer>
   </div>
 </template>
@@ -702,41 +784,65 @@ function formatBytes(n: number): string {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
+  background: var(--bg);
 }
 
 .banner {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0;
   padding: 7px 12px;
-  background: #4a2226;
-  border-bottom: 1px solid #74323a;
-  color: #ffc9c4;
+  background: var(--danger-bg);
+  border-bottom: 1px solid var(--danger-border);
+  color: var(--danger-fg);
   font-size: 12px;
+  font-weight: 500;
+}
+
+.banner .ic {
+  width: 15px;
+  height: 15px;
+  flex: none;
 }
 
 .banner .close {
   margin-left: auto;
-  background: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
   border: none;
   color: inherit;
-  padding: 0 2px;
+}
+
+.banner .close svg {
+  width: 12px;
+  height: 12px;
 }
 
 .banner .close:hover {
-  background: none;
-  color: #fff;
+  background: var(--danger-hover);
 }
 
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
+  gap: 8px;
+  padding: 6px 12px;
   background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
+}
+
+.sidebar-toggle .ic {
+  width: 14px;
+  height: 14px;
+}
+
+.sidebar-toggle.active {
+  background: var(--accent-dim);
+  border-color: var(--accent-border);
+  color: var(--accent);
 }
 
 .main {
@@ -748,12 +854,20 @@ function formatBytes(n: number): string {
 .status {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 4px 12px;
+  gap: 10px;
+  height: 26px;
+  padding: 0 12px;
   background: var(--bg-panel);
   border-top: 1px solid var(--border);
   font-size: 11px;
   color: var(--fg-dim);
+}
+
+.status .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
 }
 
 .status .item b {
@@ -763,29 +877,68 @@ function formatBytes(n: number): string {
 
 .status .mono {
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .status .warn {
   color: var(--level-warn);
 }
 
-.status .accent {
+.status .status-pill {
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: var(--accent-dim);
+  border: 1px solid var(--accent-border);
   color: var(--accent);
+}
+
+.status .status-pill:hover {
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .status .spacer {
   flex: 1;
 }
 
+.status .sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-strong);
+}
+
 .status .toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
   cursor: pointer;
 }
 
 .status .toggle input {
+  width: 12px;
+  height: 12px;
+  margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+.rx-arrow {
+  color: var(--ok);
+}
+
+.tx-arrow {
+  color: var(--accent);
+}
+
+.host-link {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--fg-faint);
+  text-decoration: none;
+  transition: color 0.14s ease;
+}
+
+.host-link:hover {
+  color: var(--accent);
 }
 </style>

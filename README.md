@@ -1,264 +1,186 @@
-# uart3dbg
+<div align="center">
 
-A browser-based UART log viewer with Web Serial and WebSocket transports. It
-connects directly from the browser — no application backend or native build.
-Vue 3 + TypeScript + Vite, static output.
+<img src="./public/favicon.svg" alt="serial-dbg logo" width="64" height="64" />
 
-Built for staring at embedded log output: it parses structure out of whatever
-the device prints, turns the discovered keys into click-to-filter facets, and
-highlights the result.
+# serial-dbg
+
+**A modern browser-based UART & WebSocket serial log viewer** — automatic key extraction, click-to-filter facets, syntax highlighting, hardware signal control, and Rustpad sync. Zero backend required.
+
+[![Live App](https://img.shields.io/badge/Live%20App-sdbg.fyw.fyi-0ea5e9?style=for-the-badge&logo=googlechrome&logoColor=white)](https://sdbg.fyw.fyi)
+[![Vue 3](https://img.shields.io/badge/Vue-3.5-42b883?style=for-the-badge&logo=vuedotjs&logoColor=white)](https://vuejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-8-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+
+**[Try it live at sdbg.fyw.fyi →](https://sdbg.fyw.fyi)** *(click **Load sample logs** to explore without a device attached)*
+
+<br />
+
+<img src="./docs/preview.png" alt="serial-dbg screenshot" width="100%" />
+
+</div>
+
+---
+
+## Highlights
+
+- **Dual Transports** — Connect directly to USB-to-UART hardware via **Web Serial** or stream from emulators / bridges (e.g. QEMU UART) over **WebSocket**.
+- **Automatic Structure & Facets** — Format-agnostic heuristic parser detects log levels, timestamps, tags, `key=value`, `key: value`, logfmt, JSON objects, and source locations, turning them into instant sidebar filters.
+- **Hardware Control Signals** — Drive `DTR` / `RTS`, pulse a 250 ms `BRK` condition, and monitor incoming `CTS` / `DSR` / `DCD` / `RI` lines in real time.
+- **Built for High Throughput** — Virtualized log viewport (`100k`-line ring buffer), `requestAnimationFrame` ingestion batching for 3 Mbps bursts, auto-reconnect, and automatic Web Serial line-fault recovery across board resets.
+- **Fast Search & Filtering** — Substring, regex (`.*`), case-sensitive (`Aa`), whole-word (`ab|`), match-only mode, quick `Exclude…` muting, and `⌥`-click level isolation.
+- **Export & Rustpad Sync** — Copy or download filtered/full logs as `.log`, `.json`, `.csv`, or ANSI-preserving `.raw`, or push/pull directly with a [Rustpad](https://github.com/ekzhang/rustpad) document over OT.
+- **Dark & Light Themes** — Refined obsidian dark mode for lab benches and crisp daylight light mode, with preferences persisted locally.
+
+---
+
+## Live Deployment
+
+Use the hosted static build directly in your browser (HTTPS enabled for Web Serial):
+
+> **https://sdbg.fyw.fyi**
+
+> [!NOTE]
+> Connecting to an unencrypted local `ws://127.0.0.1:4523` WebSocket endpoint from an `https://` origin is blocked by browser mixed-content rules — use local `pnpm dev` for `ws://` targets, or `wss://` for hosted deployments.
+
+---
+
+## Quick Start
 
 ```bash
+git clone https://github.com/FYWinds/serial-dbg.git
+cd serial-dbg
 pnpm install
 pnpm dev      # http://localhost:5173
-pnpm build    # static bundle in dist/
+pnpm build    # type-check (vue-tsc) + static production bundle in dist/
 ```
 
-## Connection modes
+In development mode (`pnpm dev`), the log store is exposed at `window.__uart3dbg` so you can push synthetic lines from DevTools without hardware:
 
-**WebSocket** works in current desktop browsers. For this project's QEMU UART3,
-select WebSocket and connect to `ws://127.0.0.1:4523`. Run the viewer through
-`pnpm dev`; an HTTPS deployment cannot connect to an unencrypted `ws://` endpoint.
+```js
+window.__uart3dbg.append(['[INFO] boot: ready baud=115200 status=ok'])
+```
 
-**Web Serial** requires desktop Chrome, Edge or Opera in a secure context
-(`https://` or `localhost`). Firefox and Safari do not implement it.
+---
 
-## Web Serial device selection
+## Connection Modes & Hardware Signals
 
-A web page cannot open a device by path. There is no API that takes
-`/dev/ttyS1`, and there is no way around it: the browser requires the user to
-pick the device in its own permission prompt.
+| Transport | Browser Support | Notes |
+| --- | --- | --- |
+| **Web Serial** | Desktop Chrome, Edge, Opera (`https://` or `localhost`) | Browser permission prompt grants persistent port access across visits (labeled by USB `VID:PID`). |
+| **WebSocket** | All modern desktop browsers | Connects to binary/text serial bridges (default `ws://127.0.0.1:4523`). |
 
-**Choose port…** opens that prompt. Once granted, the port persists — on later
-visits it shows up in the dropdown and connects without a prompt. Ports are
-labelled by USB vendor/product ID (`USB 10C4:EA60`), since the page is never
-told the path.
+### Linux Permissions
 
-On Linux your user needs read/write on the device, usually via the `dialout`
-group:
+On Linux, grant your user read/write access to serial devices (typically via `dialout`):
 
 ```bash
 sudo usermod -aG dialout "$USER"   # log out and back in
 ```
 
-## Web Serial control signals
+### Control Signals & Framing
 
-In gtkterm, *port open* is not a command you transmit — it is the **control
-signal panel**: opening the port asserts the DTR and RTS lines. A lot of boards
-(ESP32, CH340/CP2102 adapters, anything expecting a modem handshake) stay
-completely silent until those lines are driven.
+Click **`8N1`** in the header to configure data bits (`7`/`8`), parity (`None`/`Even`/`Odd`), stop bits (`1`/`2`), and hardware flow control (`RTS/CTS`).
 
-The equivalent here is `port.setSignals({ dataTerminalReady, requestToSend })`,
-wired to the **OUT** section of the toolbar:
+The inline LED bank mirrors traditional terminal emulators (`gtkterm`):
+- **`DTR` / `RTS`** — Interactive outgoing switches (both asserted by default on open so ESP32 / CH340 / CP2102 boards start transmitting immediately; dropped cleanly on disconnect). State is persisted in `localStorage`.
+- **`BRK`** — Sends a 250 ms break condition (TX held low).
+- **`CTS` / `DSR` / `DCD` / `RI`** — Incoming status lamps, polled twice per second.
 
-- **DTR / RTS** — click to toggle. Their state is applied automatically when the
-  port opens (both asserted by default) and can be flipped live while connected.
-  Disconnecting drops both, the counterpart to gtkterm's *port close*.
-- **BRK** — sends a 250 ms break condition (TX held low).
-- **IN: CTS / DSR / DCD / RI** — the incoming lines. These fire no events, so
-  they are polled twice a second and shown as read-only lamps.
+### Resilience
 
-The setting is remembered in `localStorage`, so a board that needs DTR low keeps
-that across reloads.
+- **Auto-reconnect** — Enable `Auto` with a `2s` / `5s` / `10s` / `30s` interval to automatically recover dropped serial or WebSocket links. Manual disconnect always cancels retries.
+- **Line-fault recovery** — Break conditions, framing/parity errors, and buffer overruns during board resets or power cycles are retried automatically with backoff for up to 30 seconds without dropping your session.
 
-If you need to send actual text on connect, type it in the bottom command bar —
-it appends the line ending you pick (CR+LF / LF / CR / none) and keeps a
-shell-style history on ↑/↓.
+---
 
-## Automatic key extraction
+## Automatic Key Extraction & Parsing
 
-Every received line is run through a heuristic parser. It is format-agnostic on
-purpose — embedded logs are rarely consistent — and recognises:
+Every incoming line is heuristically parsed without requiring a rigid schema:
 
-| Shape | Example |
+| Pattern | Example |
 | --- | --- |
 | Bracketed / delimited levels | `[INFO]`, `<warn>`, `\|ERR\|`, `ERROR:` |
-| logcat-style tags | `E/BluetoothAdapter: …` |
-| syslog priority | `<3>usb 1-1: …` |
-| Timestamps | ISO-8601, `12:34:56.789`, kernel uptime `[  12.345678]` |
-| logfmt / key=value | `level=info caller=main.go:42 msg="agent started"` |
+| Logcat-style tags | `E/BluetoothAdapter: …` |
+| Syslog priority | `<3>usb 1-1: …` |
+| Timestamps & kernel uptime | ISO-8601, `12:34:56.789`, `[  12.345678]` |
+| logfmt / `key=value` | `level=info caller=main.go:42 msg="agent started"` |
 | `key: value` | `temperature: 25.5` |
 | Whole-line JSON | `{"level":"warn","disk":{"used":91}}` → `disk.used` |
 | Source locations | `main.go:42` → `file` + `line` |
-| pid / tid | `[1841:1902]` |
+| PID / TID | `[1841:1902]` |
 
-Discovered keys become facets in the left panel — each key lists its values
-alphabetically with counts, and ticking values filters the log. **Filter keys or
-values** matches facet names and narrows each matching facet to only the value
-checkboxes that match. Values of the same key OR together; different keys AND.
-Keys with runaway cardinality are skipped, since they are identifiers rather
-than categories.
+- Discovered keys appear as searchable facets in the left sidebar (values of the same key **OR** together; different keys **AND**). High-cardinality identifiers are automatically skipped.
+- Click any log row to open the **Log Detail** drawer and click any extracted `key=value` pill to toggle it as a filter.
+- When no explicit level is present, unstructured lines still infer severity from keywords such as `failed`, `timeout`, or `deprecated`.
 
-When nothing explicit is found, the level falls back to scanning for words like
-`failed`, `timeout` or `deprecated`, so unstructured lines still colour usefully.
+---
 
-Click any line to open the detail pane: it shows every extracted field as a chip
-you can click to filter on.
+## Keyboard Shortcuts
 
-## Search
+| Shortcut | Action |
+| --- | --- |
+| `⌘F` / `Ctrl+F` | Focus search bar |
+| `Enter` / `Shift+Enter` | Jump to next / previous search match |
+| `⌘K` / `Ctrl+K` | Clear log buffer |
+| `⌥` / `Alt` + Click level | Isolate a single log level |
+| `↑` / `↓` (in TX bar) | Navigate sent command history |
+| `Esc` | Clear search / close detail drawer & popovers |
 
-- Substring by default; `.*` switches to regex, `Aa` to case-sensitive, `ab|` to
-  whole-word. A half-typed regex matches nothing rather than erroring.
-- Hits are highlighted in place, with the current one in amber. Enter /
-  Shift+Enter step through them and scroll the match into view.
-- **Only matches** turns search into a filter instead of a highlight.
-- **Exclude** hides lines containing a pattern — the fastest way to mute a noisy
-  subsystem.
+---
 
-## Export
+## Export & Rustpad Sync
 
-- **Copy** — filtered or all, as displayed text, to the clipboard.
-- **Download** — `.log` (text), `.json` (includes every parsed field), `.csv`,
-  or raw (ANSI escapes preserved). Filtered and full scopes are separate items.
-- **Rustpad** — exchange the same formats with a
-  [rustpad](https://github.com/ekzhang/rustpad) document in one selected
-  direction. See below.
+- **Copy** — Filtered or all lines as formatted text to clipboard.
+- **Export** — Download filtered or full logs as Text (`.log`), structured JSON (`.json` with all parsed fields), CSV (`.csv`), or Raw (`.raw` with original ANSI escape codes preserved).
+- **Rustpad Sync** — Exchange logs with any [Rustpad](https://github.com/ekzhang/rustpad) instance (`https://pad.example.com/#my-log`; omit `#id` to auto-generate one):
+  - **Push once / Start push** — Local-authoritative upload; clears remote edits and publishes the local log (debounced during continuous sync).
+  - **Pull once / Start pull** — Receive-only; atomically replaces the local log while preserving active filters and selected line detail when possible.
+  - Uses proper Unicode code-point OT operations and automatically trims oversized payloads to fit Rustpad's `262,144`-character document cap.
 
-## Rustpad one-way sync
+---
 
-Paste a document URL (`https://pad.example.com/#my-log`) and pick a format and
-scope, exactly like Download. Without **Keep syncing**, the buttons perform one
-operation and disconnect:
+## Project Structure
 
-- **Push once** clears the Rustpad document, publishes the current local log,
-  waits for acknowledgement, then disconnects.
-- **Pull once** replaces the local log with the current Rustpad document, then
-  disconnects without uploading anything.
-
-Enable **Keep syncing** to keep the selected direction active until **Stop**:
-
-- **Push sync** makes the local log authoritative. Later local changes are
-  uploaded; if another client edits Rustpad, that edit is discarded by clearing
-  the document and publishing the current local log again.
-- **Pull sync** only receives. Every later remote edit atomically replaces the
-  local log. Local changes are never uploaded.
-  Pull updates preserve active filters and the selected detail when that line
-  still exists in the new document.
-
-Continuous mode keeps the WebSocket open and reconnects after a connection
-loss. Serial bursts in push mode are debounced before upload.
-
-If the URL has no `#id`, one is generated the way rustpad's own frontend does,
-and the full URL is written back into the field so it can be opened or shared.
-A sub-path deployment (`https://host/pad/#doc`) works — the socket endpoint is
-resolved relative to the path, matching rustpad's client.
-
-The selected format is used in that direction. Text and raw documents accept
-arbitrary lines when pulled. JSON and CSV documents must follow the corresponding
-exported schema; an invalid remote document stops pulling without replacing the
-local log.
-
-Some details that matter in practice:
-
-- **Updates use OT.** The viewer keeps a mirror of the server's document.
-  Ordinary local growth uses `retain(n) + insert(new text)`. In push mode, every
-  remote edit instead produces `delete(all) + insert(local text)`. Pull mode
-  applies remote operations to the mirror before replacing the local log.
-- **Lengths are counted in Unicode code points**, which is what the server
-  expects — an emoji is one character to rustpad but two to JavaScript. Getting
-  this wrong silently corrupts every subsequent edit.
-- **A document is capped at 262,144 characters** (measured against a live
-  server; edits past it are dropped with no error at all). Oversized output is
-  trimmed to the newest lines that fit, with a header saying how many were
-  dropped. If the server ignores an edit anyway, the panel reports it after a
-  10 s timeout instead of looking successful.
-- The connection retries with backoff only while **Keep syncing** is checked,
-  and reports the failure once it gives up.
-
-## Other behaviour worth knowing
-
-- The list is virtualised, so 100k lines scroll without lag. Beyond that a ring
-  buffer drops the oldest lines and the status bar reports the count.
-- The view follows the tail while it is pinned to the bottom; scroll up and it
-  stops, with a **Follow tail** button to re-pin.
-- Incoming bytes are batched per animation frame, so a device dumping at 3 Mbps
-  will not cause one re-render per line.
-- ANSI escape sequences are stripped for display and search, but the original
-  bytes are kept for the raw export.
-- Unplugging the device is detected and reported; the port list refreshes on
-  hotplug.
-- **Auto-reconnect.** Tick **Auto** to reconnect the selected serial port or
-  WebSocket endpoint on a fixed interval (2/5/10/30 s) after an unexpected
-  loss. It reports the first failure and then stays quiet. The status shows the
-  pending attempt, and the button becomes **Stop retrying**. Disconnecting by
-  hand always cancels the schedule.
-- **Line faults are recoverable.** Web Serial reports a break condition,
-  framing/parity error or buffer overrun by erroring the read stream, but the
-  port stays usable — a fresh reader resumes it. Since a board being reset or
-  power-cycled holds TX low for as long as it takes to come back, the viewer
-  retries with a growing backoff for up to 30 seconds and logs the recovery,
-  rather than dropping the session. Only if the fault outlasts that does it
-  disconnect, and it always closes the port on the way out so **Connect** works
-  again without reloading the page.
-- `⌘F` / `Ctrl+F` focuses search, `⌘K` / `Ctrl+K` clears the log, `Esc` closes
-  the detail pane.
-- In `pnpm dev`, the store is exposed as `window.__uart3dbg` so you can push
-  synthetic lines (`__uart3dbg.append(['[INFO] test'])`) without a device.
-
-## Deployment
-
-`.github/workflows/deploy.yml` builds and publishes to GitHub Pages on every
-push to `main`. `pnpm build` runs `vue-tsc` first, so a type error fails the
-deploy instead of shipping a broken bundle.
-
-Pages is configured with `build_type: workflow`, which means the custom domain
-lives in the **repository settings, not in a `CNAME` file** — a `CNAME` in
-`public/` would just be published as a static file and ignored. To change it:
-
-```bash
-gh api -X PUT repos/<owner>/<repo>/pages -f cname=your.domain
-```
-
-### DNS
-
-For a subdomain, point a CNAME record at `<owner>.github.io` (not at the
-`185.199.x.x` addresses — those are only for apex domains):
-
-```
-sdbg   CNAME   fywinds.github.io
-```
-
-**HTTPS is required for Web Serial.** GitHub issues a Let's Encrypt certificate
-only while the DNS record resolves directly; a proxy can block validation. For
-QEMU's unencrypted `ws://127.0.0.1:4523` endpoint, use the local `pnpm dev`
-server instead.
-
-So on Cloudflare: create the record as **DNS only / grey cloud**, wait for the
-certificate (usually a few minutes), then enforce HTTPS:
-
-```bash
-gh api -X PUT repos/<owner>/<repo>/pages -f https_enforced=true
-```
-
-Proxying can be turned back on afterwards, with the Cloudflare SSL mode set to
-**Full (strict)**. Leaving it on *Flexible* would serve the page to browsers
-over HTTPS while talking to GitHub over HTTP — which works, but any redirect
-loop or mixed-content slip breaks the secure context the serial API depends on.
-Grey cloud is the boring, reliable choice.
-
-Check the current state with:
-
-```bash
-gh api repos/<owner>/<repo>/pages --jq '{cname, status, https_enforced}'
-```
-
-## Layout
-
-```
+```text
 src/
-  serial/
-    ConnectionEvents.ts  events shared by both transports
-    SerialConnection.ts  Web Serial lifecycle, read loop, control signals
-    WebSocketConnection.ts  WebSocket lifecycle, binary frames, reconnect
-    lineSplitter.ts      byte stream → lines (handles \r\n split across reads)
-  log/
-    parser.ts            heuristic level + key/value extraction
-    highlight.ts         priority-ordered tokenizer + search-hit overlay
-    store.ts             ingestion, ring buffer, facet index, filters, search
-    export.ts            text / raw / JSON / CSV serialisation, clipboard
-  sync/
-    rustpad.ts           OT client: URL parsing, operations, ack state machine
-  components/            ConnectionBar, SignalPanel, SearchBar, ActionBar,
-                         FilterPanel, LogList, LogRow, LogDetail, SendBar,
-                         SyncMenu
+├── serial/
+│   ├── ConnectionEvents.ts    # Shared transport event interface
+│   ├── SerialConnection.ts    # Web Serial lifecycle, read loop, fault recovery, signals
+│   ├── WebSocketConnection.ts # WebSocket transport, binary frames, reconnect
+│   └── lineSplitter.ts        # Chunked byte stream → lines (\r\n safe)
+├── log/
+│   ├── parser.ts              # Heuristic level + key/value extraction
+│   ├── highlight.ts           # Priority tokenizer + search-hit overlay
+│   ├── store.ts               # Ring buffer, facet index, filters, search
+│   ├── export.ts              # Text / Raw / JSON / CSV serialization & import
+│   └── sampleLogs.ts          # Built-in embedded log sample session
+├── sync/
+│   └── rustpad.ts             # Rustpad OT client & state machine
+└── components/                # ConnectionBar, SignalPanel, SearchBar, ActionBar,
+                               # SyncMenu, FilterPanel, LogList, LogRow, LogDetail, SendBar
 ```
+
+---
+
+<details>
+<summary><strong>GitHub Pages & Custom Domain Deployment Notes</strong></summary>
+
+`.github/workflows/deploy.yml` runs `pnpm install --frozen-lockfile` and `pnpm build` (`vue-tsc` + Vite) on every push to `main` and publishes `dist/` to GitHub Pages.
+
+Because Pages uses `build_type: workflow`, the custom domain is stored in repository settings (not a `CNAME` file):
+
+```bash
+# Set custom domain
+gh api -X PUT repos/FYWinds/serial-dbg/pages -f cname=sdbg.fyw.fyi
+
+# Point subdomain DNS record:
+# sdbg   CNAME   fywinds.github.io   (DNS-only / grey cloud while issuing TLS cert)
+
+# Enforce HTTPS (required for Web Serial)
+gh api -X PUT repos/FYWinds/serial-dbg/pages -f https_enforced=true
+
+# Verify status
+gh api repos/FYWinds/serial-dbg/pages --jq '{cname, status, https_enforced}'
+```
+
+</details>

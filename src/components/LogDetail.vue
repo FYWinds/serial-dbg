@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import type { LogEntry } from '../types'
 
 const props = defineProps<{
@@ -13,6 +13,9 @@ const emit = defineEmits<{
   'filter-field': [key: string, value: string]
   copy: [text: string]
 }>()
+
+const copied = ref(false)
+let copyTimer: number | null = null
 
 const fields = computed(() => Object.entries(props.entry.fields))
 
@@ -28,6 +31,17 @@ const timestamp = computed(() => {
 function isActive(key: string, value: string): boolean {
   return props.activeFilters.get(key)?.has(value) ?? false
 }
+
+function handleCopy(): void {
+  emit('copy', props.entry.text)
+  copied.value = true
+  if (copyTimer !== null) clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => (copied.value = false), 1400)
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer !== null) clearTimeout(copyTimer)
+})
 </script>
 
 <template>
@@ -36,23 +50,55 @@ function isActive(key: string, value: string): boolean {
       <span class="badge" :class="`lvl-${entry.level}`">{{ entry.level }}</span>
       <span class="badge src">{{ entry.source.toUpperCase() }}</span>
       <span class="ts">{{ timestamp }}</span>
+      <span class="sep" />
       <span class="count">
         {{ fields.length }} extracted field{{ fields.length === 1 ? '' : 's' }}
       </span>
-      <button class="link" @click="emit('copy', entry.text)">Copy line</button>
-      <button class="close" title="Close (Esc)" @click="emit('close')">✕</button>
+
+      <div class="header-actions">
+        <button type="button" class="copy-btn" :class="{ done: copied }" @click="handleCopy">
+          <svg
+            v-if="copied"
+            class="ic"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+          >
+            <path d="m3.5 8.5 3 3 6-6.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <svg
+            v-else
+            class="ic"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5" />
+            <path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+          </svg>
+          {{ copied ? 'Copied' : 'Copy line' }}
+        </button>
+        <button type="button" class="icon-btn close" title="Close (Esc)" @click="emit('close')">
+          <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <div class="body">
-      <p class="raw">{{ entry.text }}</p>
+      <pre class="raw">{{ entry.text }}</pre>
 
       <div v-if="fields.length" class="chips">
         <button
           v-for="[key, value] in fields"
           :key="key"
+          type="button"
           class="chip"
           :class="{ on: isActive(key, value) }"
-          :title="`Filter on ${key} = ${value}`"
+          :title="`Click to toggle filter ${key} = ${value}`"
           @click="emit('filter-field', key, value)"
         >
           <span class="k">{{ key }}</span>
@@ -60,9 +106,7 @@ function isActive(key: string, value: string): boolean {
           <span class="v">{{ value }}</span>
         </button>
       </div>
-      <p v-else class="none">
-        No key/value pairs detected on this line.
-      </p>
+      <p v-else class="none">No key/value pairs detected on this line.</p>
     </div>
   </section>
 </template>
@@ -70,18 +114,19 @@ function isActive(key: string, value: string): boolean {
 <style scoped>
 .detail {
   flex: none;
-  max-height: 30vh;
+  max-height: 32vh;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-strong);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.22);
 }
 
 header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -90,14 +135,17 @@ header {
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.4px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  border: 1px solid currentColor;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
 }
 
 .badge.src {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
+  background: var(--bg-input);
+  border-color: var(--border-strong);
 }
 
 .lvl-trace { color: var(--level-trace); }
@@ -112,50 +160,66 @@ header {
 .ts {
   font-family: var(--mono);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--fg-dim);
 }
 
+.sep {
+  width: 1px;
+  height: 12px;
+  background: var(--border-strong);
+}
+
 .count {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--fg-faint);
 }
 
-.link {
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
-  background: none;
-  border: none;
-  color: var(--accent);
-  font-size: 12px;
-  padding: 0;
 }
 
-.link:hover {
-  text-decoration: underline;
-  background: none;
+.ic {
+  width: 13px;
+  height: 13px;
+}
+
+.copy-btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.copy-btn.done {
+  color: var(--ok);
+  border-color: rgba(52, 211, 153, 0.45);
+  background: var(--ok-dim);
 }
 
 .close {
-  background: none;
-  border: none;
-  color: var(--fg-faint);
-  padding: 0 2px;
-}
-
-.close:hover {
-  color: var(--fg);
-  background: none;
+  width: 26px;
+  height: 26px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .body {
   overflow-y: auto;
-  padding: 8px 10px;
+  padding: 10px 12px 12px;
 }
 
 .raw {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
   font-family: var(--mono);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   color: var(--fg);
   white-space: pre-wrap;
   word-break: break-word;
@@ -165,20 +229,27 @@ header {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 
 .chip {
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
+  height: 24px;
   font-family: var(--mono);
   font-size: 11px;
-  padding: 2px 7px;
+  font-weight: 500;
+  padding: 0 9px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  max-width: 340px;
+  border-radius: 999px;
+  max-width: 360px;
+}
+
+.chip:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
 }
 
 .chip.on {
@@ -192,7 +263,7 @@ header {
 
 .chip.on .k,
 .chip.on .v {
-  color: #fff;
+  color: var(--accent);
 }
 
 .chip .eq {
