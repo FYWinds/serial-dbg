@@ -86,9 +86,12 @@ const showFilters = ref(saved.showFilters ?? true)
 watch(
   theme,
   (next) => {
-    document.documentElement.dataset.theme = next
+    const root = document.documentElement
+    root.classList.add('theme-switching')
+    root.dataset.theme = next
     const meta = document.querySelector('meta[name="theme-color"]')
-    if (meta) meta.setAttribute('content', next === 'dark' ? '#101011' : '#f2f0eb')
+    if (meta) meta.setAttribute('content', next === 'dark' ? '#161618' : '#f2f0eb')
+    requestAnimationFrame(() => root.classList.remove('theme-switching'))
   },
   { immediate: true },
 )
@@ -254,10 +257,8 @@ async function send(text: string, ending: LineEnding): Promise<void> {
 // ── log actions ──────────────────────────────────────────
 
 function clearLog(): void {
-  const n = store.totalCount.value
   store.clear()
   selectedEntry.value = null
-  if (n) store.appendSystem(`Cleared ${n.toLocaleString()} lines`)
 }
 
 function loadSampleLogs(): void {
@@ -546,7 +547,11 @@ watch(
       theme: theme.value,
       showFilters: showFilters.value,
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs))
+    } catch {
+      /* Storage full or blocked in private mode. */
+    }
   },
   { deep: true },
 )
@@ -558,7 +563,7 @@ function onGlobalKey(e: KeyboardEvent): void {
   if (e.key === 'Escape' && !inField && selectedEntry.value) {
     selectedEntry.value = null
   }
-  if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
+  if (e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey)) {
     e.preventDefault()
     clearLog()
   }
@@ -661,6 +666,8 @@ function formatBytes(n: number): string {
         class="icon-btn sidebar-toggle"
         :class="{ active: showFilters }"
         :title="showFilters ? 'Hide filter sidebar' : 'Show filter sidebar'"
+        :aria-label="showFilters ? 'Hide filter sidebar' : 'Show filter sidebar'"
+        :aria-pressed="showFilters"
         @click="showFilters = !showFilters"
       >
         <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -701,29 +708,30 @@ function formatBytes(n: number): string {
 
     <div class="main">
       <FilterPanel v-if="showFilters" :store="store" />
-      <LogList
-        :entries="store.visible.value"
-        :total-count="store.totalCount.value"
-        :hits-for="store.hitsFor"
-        :active-match-id="activeMatchId"
-        :selected-id="selectedEntry?.id ?? null"
-        :show-time="showTime"
-        :show-level="showLevel"
-        @select="selectEntry"
-        @load-sample="loadSampleLogs"
-        @load-stress="loadStressLogs"
-        @reset-filters="store.resetFilters()"
-      />
+      <div class="log-column">
+        <LogList
+          :entries="store.visible.value"
+          :total-count="store.totalCount.value"
+          :hits-for="store.hitsFor"
+          :active-match-id="activeMatchId"
+          :selected-id="selectedEntry?.id ?? null"
+          :show-time="showTime"
+          :show-level="showLevel"
+          @select="selectEntry"
+          @load-sample="loadSampleLogs"
+          @load-stress="loadStressLogs"
+          @reset-filters="store.resetFilters()"
+        />
+        <LogDetail
+          v-if="selectedEntry"
+          :entry="selectedEntry"
+          :active-filters="store.fieldFilters.value"
+          @close="selectedEntry = null"
+          @filter-field="store.toggleFieldValue"
+          @copy="copyLine"
+        />
+      </div>
     </div>
-
-    <LogDetail
-      v-if="selectedEntry"
-      :entry="selectedEntry"
-      :active-filters="store.fieldFilters.value"
-      @close="selectedEntry = null"
-      @filter-field="store.toggleFieldValue"
-      @copy="copyLine"
-    />
 
     <SendBar :connected="connected" @send="send" />
 
@@ -733,7 +741,7 @@ function formatBytes(n: number): string {
         <template v-if="store.visible.value.length !== store.totalCount.value">
           / {{ store.totalCount.value.toLocaleString() }}
         </template>
-        lines
+        {{ store.visible.value.length === 1 && store.totalCount.value === 1 ? 'line' : 'lines' }}
       </span>
 
       <span v-if="store.droppedCount.value" class="item warn mono" title="Ring buffer overflow">
@@ -848,7 +856,8 @@ function formatBytes(n: number): string {
   height: 14px;
 }
 
-.sidebar-toggle.active {
+.sidebar-toggle.active,
+.sidebar-toggle.active:hover:not(:disabled) {
   background: var(--accent-dim);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -858,6 +867,14 @@ function formatBytes(n: number): string {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+
+.log-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .status {
@@ -870,6 +887,12 @@ function formatBytes(n: number): string {
   border-top: 1px solid var(--border);
   font-size: 11px;
   color: var(--fg-dim);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.status::-webkit-scrollbar {
+  display: none;
 }
 
 .status .item {
@@ -949,5 +972,11 @@ function formatBytes(n: number): string {
 
 .host-link:hover {
   color: var(--accent);
+}
+
+.host-link:focus-visible {
+  outline: none;
+  color: var(--accent);
+  text-decoration: underline;
 }
 </style>

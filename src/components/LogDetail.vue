@@ -15,9 +15,28 @@ const emit = defineEmits<{
 }>()
 
 const copied = ref(false)
+const prettyJson = ref(true)
 let copyTimer: number | null = null
 
 const fields = computed(() => Object.entries(props.entry.fields))
+
+const formattedJson = computed<string | null>(() => {
+  const trimmed = props.entry.text.trim()
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null
+  try {
+    const parsed = JSON.parse(trimmed) as unknown
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return JSON.stringify(parsed, null, 2)
+    }
+  } catch {
+    /* Not valid JSON. */
+  }
+  return null
+})
+
+const displayBody = computed(() =>
+  formattedJson.value && prettyJson.value ? formattedJson.value : props.entry.text,
+)
 
 const timestamp = computed(() => {
   const d = new Date(props.entry.ts)
@@ -33,7 +52,7 @@ function isActive(key: string, value: string): boolean {
 }
 
 function handleCopy(): void {
-  emit('copy', props.entry.text)
+  emit('copy', displayBody.value)
   copied.value = true
   if (copyTimer !== null) clearTimeout(copyTimer)
   copyTimer = window.setTimeout(() => (copied.value = false), 1400)
@@ -45,7 +64,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="detail">
+  <section class="detail" aria-label="Selected log line detail">
     <header>
       <span class="badge" :class="`lvl-${entry.level}`">{{ entry.level }}</span>
       <span class="badge src">{{ entry.source.toUpperCase() }}</span>
@@ -56,7 +75,18 @@ onBeforeUnmount(() => {
       </span>
 
       <div class="header-actions">
-        <button type="button" class="copy-btn" :class="{ done: copied }" @click="handleCopy">
+        <button
+          v-if="formattedJson"
+          type="button"
+          class="mini-btn"
+          :class="{ on: prettyJson }"
+          :aria-pressed="prettyJson"
+          title="Toggle formatted JSON"
+          @click="prettyJson = !prettyJson"
+        >
+          JSON
+        </button>
+        <button type="button" class="mini-btn" :class="{ done: copied }" @click="handleCopy">
           <svg
             v-if="copied"
             class="ic"
@@ -80,7 +110,13 @@ onBeforeUnmount(() => {
           </svg>
           {{ copied ? 'Copied' : 'Copy line' }}
         </button>
-        <button type="button" class="icon-btn close" title="Close (Esc)" @click="emit('close')">
+        <button
+          type="button"
+          class="icon-btn close"
+          aria-label="Close detail drawer"
+          title="Close (Esc)"
+          @click="emit('close')"
+        >
           <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke-linecap="round" />
           </svg>
@@ -89,7 +125,7 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="body">
-      <pre class="raw">{{ entry.text }}</pre>
+      <pre class="raw">{{ displayBody }}</pre>
 
       <div v-if="fields.length" class="chips">
         <button
@@ -98,6 +134,7 @@ onBeforeUnmount(() => {
           type="button"
           class="chip"
           :class="{ on: isActive(key, value) }"
+          :aria-pressed="isActive(key, value)"
           :title="`Click to toggle filter ${key} = ${value}`"
           @click="emit('filter-field', key, value)"
         >
@@ -114,12 +151,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .detail {
   flex: none;
-  max-height: 32vh;
+  max-height: 36vh;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
   border-top: 1px solid var(--border-strong);
-  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.22);
 }
 
 header {
@@ -155,7 +191,7 @@ header {
 .lvl-warn { color: var(--level-warn); }
 .lvl-error { color: var(--level-error); }
 .lvl-fatal { color: var(--level-fatal); }
-.lvl-unknown { color: var(--fg-faint); }
+.lvl-unknown { color: var(--fg-dim); }
 
 .ts {
   font-family: var(--mono);
@@ -172,7 +208,7 @@ header {
 
 .count {
   font-size: 11.5px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .header-actions {
@@ -187,13 +223,20 @@ header {
   height: 13px;
 }
 
-.copy-btn {
+.mini-btn {
   height: 26px;
   padding: 0 9px;
   font-size: 11.5px;
 }
 
-.copy-btn.done {
+.mini-btn.on,
+.mini-btn.on:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--accent-dim);
+}
+
+.mini-btn.done {
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   background: var(--ok-dim);
@@ -204,6 +247,11 @@ header {
   height: 26px;
   border-color: transparent;
   background: transparent;
+}
+
+.close:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--bg-hover);
 }
 
 .body {
@@ -219,7 +267,7 @@ header {
   border: 1px solid var(--border);
   font-family: var(--mono);
   font-size: 12px;
-  line-height: 1.55;
+  line-height: 1.5;
   color: var(--fg);
   white-space: pre-wrap;
   word-break: break-word;
@@ -253,7 +301,8 @@ header {
   background: var(--bg-hover);
 }
 
-.chip.on {
+.chip.on,
+.chip.on:hover {
   border-color: var(--accent);
   background: var(--accent-dim);
 }
@@ -268,7 +317,7 @@ header {
 }
 
 .chip .eq {
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .chip .v {
@@ -281,6 +330,6 @@ header {
 .none {
   margin: 0;
   font-size: 12px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 </style>

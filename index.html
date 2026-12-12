@@ -8,7 +8,17 @@
       name="description"
       content="Browser-based UART & WebSocket serial log viewer with automatic key extraction, facet filtering, syntax highlighting, and Rustpad sync."
     />
-    <meta name="theme-color" content="#101011" />
+    <meta name="theme-color" content="#161618" />
+    <script>
+      try {
+        var p = JSON.parse(localStorage.getItem('uart3dbg.prefs.v1') || '{}')
+        if (p && p.theme === 'light') {
+          document.documentElement.dataset.theme = 'light'
+          var m = document.querySelector('meta[name="theme-color"]')
+          if (m) m.setAttribute('content', '#f2f0eb')
+        }
+      } catch (e) {}
+    </script>
     <title>serial-dbg — Web Serial & WebSocket Log Viewer</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

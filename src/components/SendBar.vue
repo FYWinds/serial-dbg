@@ -58,6 +58,7 @@ function onKeydown(e: KeyboardEvent): void {
       <input
         v-model="text"
         type="text"
+        aria-label="Command to transmit"
         :disabled="!connected"
         :placeholder="
           connected
@@ -69,7 +70,13 @@ function onKeydown(e: KeyboardEvent): void {
         @keydown="onKeydown"
       />
     </div>
-    <select v-model="ending" class="ending" :disabled="!connected" title="Line ending appended on send">
+    <select
+      v-model="ending"
+      class="ending"
+      aria-label="Line ending"
+      :disabled="!connected"
+      title="Line ending appended on send"
+    >
       <option value="crlf">CR+LF</option>
       <option value="lf">LF</option>
       <option value="cr">CR</option>
@@ -105,8 +112,12 @@ function onKeydown(e: KeyboardEvent): void {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.input-wrap:hover:not(.disabled) {
+  border-color: var(--border-hover);
 }
 
 .input-wrap:focus-within {
@@ -115,7 +126,12 @@ function onKeydown(e: KeyboardEvent): void {
 }
 
 .input-wrap.disabled {
-  opacity: 0.65;
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.input-wrap.disabled input {
+  opacity: 1;
 }
 
 .prompt {

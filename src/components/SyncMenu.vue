@@ -23,6 +23,7 @@ const scope = defineModel<'visible' | 'all'>('scope', { required: true })
 const continuous = defineModel<boolean>('continuous', { required: true })
 
 const open = ref(false)
+const alignLeft = ref(false)
 const root = ref<HTMLElement | null>(null)
 
 const FORMATS: { id: ExportFormat; label: string }[] = [
@@ -34,6 +35,7 @@ const FORMATS: { id: ExportFormat; label: string }[] = [
 
 const busy = computed(() => props.state === 'connecting')
 const active = computed(() => props.state === 'connected' || props.state === 'connecting')
+const hasUrl = computed(() => Boolean(url.value.trim()))
 
 const lineCount = computed(() =>
   scope.value === 'all' ? props.totalCount : props.visibleCount,
@@ -53,22 +55,39 @@ const pulledAt = computed(() => {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 })
 
-function onDocPointerDown(e: MouseEvent): void {
+function toggleOpen(): void {
+  if (open.value) {
+    open.value = false
+    return
+  }
+  const rect = root.value?.getBoundingClientRect()
+  alignLeft.value = rect ? rect.right < 368 : false
+  open.value = true
+}
+
+function onUrlEnter(): void {
+  if (!busy.value && hasUrl.value) emit('push')
+}
+
+function onDocPointerDown(e: PointerEvent): void {
   if (!open.value) return
   if (root.value && !root.value.contains(e.target as Node)) open.value = false
 }
 
 function onDocKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && open.value) open.value = false
+  if (e.key === 'Escape' && open.value) {
+    e.stopPropagation()
+    open.value = false
+  }
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('pointerdown', onDocPointerDown)
   document.addEventListener('keydown', onDocKeydown)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
 })
 </script>
@@ -79,8 +98,10 @@ onBeforeUnmount(() => {
       type="button"
       class="sync-trigger"
       :class="[state, { open }]"
+      :aria-expanded="open"
+      aria-haspopup="dialog"
       title="Rustpad one-way sync"
-      @click="open = !open"
+      @click="toggleOpen"
     >
       <span class="dot" />
       <span>Sync</span>
@@ -89,7 +110,14 @@ onBeforeUnmount(() => {
       </svg>
     </button>
 
-    <div v-if="open" class="panel" @click.stop>
+    <div
+      v-if="open"
+      class="panel"
+      :class="{ 'align-left': alignLeft }"
+      role="dialog"
+      aria-label="Rustpad Sync"
+      @click.stop
+    >
       <div class="panel-header">
         <span class="panel-title">Rustpad Sync</span>
         <span class="state-badge" :class="state">{{ state }}</span>
@@ -103,7 +131,7 @@ onBeforeUnmount(() => {
           spellcheck="false"
           placeholder="https://pad.example.com/#my-log"
           :class="{ invalid: urlError }"
-          @keydown.enter.prevent="emit('push')"
+          @keydown.enter.prevent="onUrlEnter"
         />
       </label>
       <p v-if="urlError" class="error">{{ urlError }}</p>
@@ -143,7 +171,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :class="{ primary: mode === 'push' }"
-          :disabled="busy || !url"
+          :disabled="busy || !hasUrl"
           @click="emit('push')"
         >
           {{
@@ -160,7 +188,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           :class="{ primary: mode === 'pull' }"
-          :disabled="busy || !url"
+          :disabled="busy || !hasUrl"
           @click="emit('pull')"
         >
           {{
@@ -209,6 +237,7 @@ onBeforeUnmount(() => {
 
 .sync-trigger {
   gap: 6px;
+  padding: 0 8px;
 }
 
 .sync-trigger .dot {
@@ -222,7 +251,7 @@ onBeforeUnmount(() => {
 .sync-trigger .chev {
   width: 11px;
   height: 11px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   transition: transform 0.14s ease;
 }
 
@@ -243,7 +272,7 @@ onBeforeUnmount(() => {
 
 .sync-trigger.connected .dot {
   background: var(--ok);
-  box-shadow: 0 0 6px var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
 }
 
 .sync-trigger.connecting .dot {
@@ -261,18 +290,13 @@ onBeforeUnmount(() => {
   background: var(--danger);
 }
 
-@keyframes pulse {
-  50% {
-    opacity: 0.25;
-  }
-}
-
 .panel {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   z-index: 30;
   width: 356px;
+  max-width: calc(100vw - 24px);
   padding: 14px;
   background: var(--bg-popover);
   border: 1px solid var(--border-strong);
@@ -280,6 +304,11 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-popover);
   cursor: default;
   animation: pop-in 0.12s ease-out;
+}
+
+.panel.align-left {
+  right: auto;
+  left: 0;
 }
 
 .panel-header {
@@ -298,19 +327,26 @@ onBeforeUnmount(() => {
 .state-badge {
   font-family: var(--mono);
   font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   padding: 2px 7px;
   border-radius: 999px;
   background: var(--bg-input);
-  color: var(--fg-faint);
-  border: 1px solid var(--border);
+  color: var(--fg-dim);
+  border: 1px solid var(--border-strong);
 }
 
 .state-badge.connected {
   color: var(--ok);
   background: var(--ok-dim);
   border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+}
+
+.state-badge.connecting {
+  color: var(--level-warn);
+  background: var(--warn-dim);
+  border-color: color-mix(in srgb, var(--level-warn) 38%, transparent);
 }
 
 .state-badge.error {
@@ -341,7 +377,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   margin-bottom: 4px;
 }
 
@@ -355,8 +391,10 @@ onBeforeUnmount(() => {
   font-family: var(--mono);
 }
 
-.panel input.invalid {
+.panel input.invalid,
+.panel input.invalid:focus {
   border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .hint,
@@ -364,7 +402,7 @@ onBeforeUnmount(() => {
   margin: 0 0 8px;
   font-size: 11px;
   line-height: 1.45;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .hint code {
@@ -373,7 +411,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   padding: 0 4px;
   border-radius: 4px;
-  color: var(--fg-dim);
+  color: var(--fg);
 }
 
 .error {
@@ -394,16 +432,18 @@ onBeforeUnmount(() => {
 }
 
 .toggle.disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
 .toggle input {
   width: 14px;
   height: 14px;
-  margin-top: 2px;
-  accent-color: var(--accent);
-  cursor: pointer;
+  margin: 2px 0 0;
+}
+
+.toggle.disabled input {
+  opacity: 1;
 }
 
 .toggle strong {
@@ -415,7 +455,7 @@ onBeforeUnmount(() => {
   display: block;
   font-style: normal;
   font-size: 11px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   margin-top: 1px;
 }
 
@@ -435,9 +475,9 @@ onBeforeUnmount(() => {
 
 .actions .n {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  opacity: 0.8;
 }
 
 .status {
@@ -472,6 +512,7 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--accent);
   text-decoration: none;
+  border-radius: 4px;
 }
 
 .open-doc svg {
@@ -483,14 +524,8 @@ onBeforeUnmount(() => {
   text-decoration: underline;
 }
 
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.open-doc:focus-visible {
+  outline: none;
+  box-shadow: var(--accent-glow);
 }
 </style>

@@ -29,6 +29,7 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
       type="button"
       class="line out"
       :class="{ on: output.dataTerminalReady }"
+      :aria-pressed="output.dataTerminalReady"
       title="Data Terminal Ready — asserted on port open"
       @click="emit('toggle', 'dataTerminalReady')"
     >
@@ -39,6 +40,7 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
       type="button"
       class="line out"
       :class="{ on: output.requestToSend }"
+      :aria-pressed="output.requestToSend"
       title="Request To Send"
       @click="emit('toggle', 'requestToSend')"
     >
@@ -84,54 +86,55 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 }
 
 .group-label {
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.05em;
   color: var(--fg-faint);
-  margin-right: 1px;
+  margin-right: 2px;
   user-select: none;
 }
 
 .line {
   display: inline-flex;
   align-items: center;
-  gap: 2.5px;
+  gap: 3px;
   height: 20px;
-  padding: 0 3.5px;
+  line-height: 1;
+  padding: 0 4px;
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.01em;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: var(--bg-elevated);
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .led {
-  width: 4.5px;
-  height: 4.5px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--off);
   flex: none;
   transition:
-    background-color 0.14s ease,
-    box-shadow 0.14s ease;
+    background-color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .line.on {
   color: var(--ok);
   background: var(--ok-dim);
-  border-color: color-mix(in srgb, var(--ok) 36%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 38%, transparent);
 }
 
 .line.on .led {
   background: var(--ok);
-  box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 75%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 24%, transparent);
 }
 
 .line.out {
@@ -158,7 +161,7 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 }
 
 .line.brk {
-  padding: 0 6px;
+  padding: 0 5px;
 }
 
 .line.brk:hover:not(:disabled) {

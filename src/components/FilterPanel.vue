@@ -2,10 +2,12 @@
 import { computed, ref } from 'vue'
 import type { LogStore } from '../log/store'
 import { LOG_LEVELS, type LogLevel, type LogSource } from '../types'
+import { ALT_KEY } from '../utils/platform'
 
 const props = defineProps<{ store: LogStore }>()
 
 const keyFilter = ref('')
+const keyInput = ref<HTMLInputElement | null>(null)
 /** Explicit open/closed state; unset keys fall back to "first few are open". */
 const expanded = ref<Record<string, boolean>>({})
 
@@ -73,6 +75,13 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
   if (e.altKey) props.store.setOnlyLevel(level)
   else props.store.toggleLevel(level)
 }
+
+function onKeySearchKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    keyFilter.value = ''
+    keyInput.value?.blur()
+  }
+}
 </script>
 
 <template>
@@ -100,7 +109,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
     <section class="group">
       <h4>
         <span>Level</span>
-        <span class="hint">⌥-click to isolate</span>
+        <span class="hint">{{ ALT_KEY }}-click to isolate</span>
       </h4>
       <div class="levels">
         <button
@@ -109,7 +118,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
           type="button"
           class="level-chip"
           :class="[`lvl-${level}`, { off: !levelActive(level), empty: !store.levelCounts[level] }]"
-          :disabled="!store.levelCounts[level]"
+          :aria-pressed="levelActive(level)"
           @click="onLevelClick(level, $event)"
         >
           <span
@@ -133,6 +142,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
           type="button"
           class="src-chip"
           :class="[`src-${s.id}`, { off: !store.enabledSources.value.has(s.id) }]"
+          :aria-pressed="store.enabledSources.value.has(s.id)"
           :title="s.title"
           @click="store.toggleSource(s.id)"
         >
@@ -162,17 +172,21 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
           <path d="m10.6 10.6 2.9 2.9" stroke-linecap="round" />
         </svg>
         <input
+          ref="keyInput"
           v-model="keyFilter"
           class="key-search"
           type="text"
+          aria-label="Filter extracted keys or values"
           placeholder="Filter keys or values…"
           spellcheck="false"
+          @keydown="onKeySearchKeydown"
         />
         <button
           v-if="keyFilter"
           type="button"
           class="clear-mini"
-          title="Clear facet filter"
+          aria-label="Clear facet filter"
+          title="Clear facet filter (Esc)"
           @click="keyFilter = ''"
         >
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -194,7 +208,12 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
         </p>
 
         <div v-for="(facet, index) in visibleFacets" :key="facet.key" class="facet">
-          <button type="button" class="facet-head" @click="toggleOpen(facet.key, index)">
+          <button
+            type="button"
+            class="facet-head"
+            :aria-expanded="isOpen(facet.key, index)"
+            @click="toggleOpen(facet.key, index)"
+          >
             <svg
               class="caret"
               :class="{ open: isOpen(facet.key, index) }"
@@ -291,7 +310,7 @@ function onLevelClick(level: LogLevel, e: MouseEvent): void {
   display: flex;
   flex-direction: column;
   border-bottom: none;
-  padding-bottom: 6px;
+  padding-bottom: 0;
 }
 
 h4 {
@@ -303,7 +322,7 @@ h4 {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .hint {
@@ -313,14 +332,13 @@ h4 {
   text-transform: none;
   letter-spacing: 0;
   color: var(--fg-faint);
-  opacity: 0.8;
 }
 
 .count-pill {
   font-family: var(--mono);
   font-size: 10px;
   font-weight: 500;
-  padding: 0 5px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--bg-input);
   border: 1px solid var(--border);
@@ -372,12 +390,12 @@ h4 {
   position: absolute;
   inset: 0 auto 0 0;
   background: currentColor;
-  opacity: 0.09;
+  opacity: 0.1;
   pointer-events: none;
   transition: width 0.2s ease;
 }
 
-.level-chip:hover:not(:disabled) {
+.level-chip:hover {
   background: var(--bg-hover);
   border-color: var(--border);
 }
@@ -403,6 +421,10 @@ h4 {
   position: relative;
 }
 
+.level-chip.empty {
+  opacity: 0.56;
+}
+
 .level-chip.off {
   opacity: 0.42;
 }
@@ -412,10 +434,6 @@ h4 {
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
 
-.level-chip.empty {
-  opacity: 0.3;
-}
-
 .lvl-trace { color: var(--level-trace); }
 .lvl-debug { color: var(--level-debug); }
 .lvl-info { color: var(--level-info); }
@@ -423,13 +441,13 @@ h4 {
 .lvl-warn { color: var(--level-warn); }
 .lvl-error { color: var(--level-error); }
 .lvl-fatal { color: var(--level-fatal); }
-.lvl-unknown { color: var(--fg-faint); }
+.lvl-unknown { color: var(--fg-dim); }
 
 .num {
   font-family: var(--mono);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   flex: none;
 }
 
@@ -461,8 +479,13 @@ h4 {
 .src-sys .src-dot { background: var(--level-notice); }
 
 .src-chip.off {
-  opacity: 0.38;
+  opacity: 0.44;
   background: transparent;
+}
+
+.src-chip.off:hover {
+  opacity: 0.78;
+  background: var(--bg-hover);
 }
 
 .key-search-wrap {
@@ -471,13 +494,17 @@ h4 {
   gap: 6px;
   height: 28px;
   padding: 0 6px 0 8px;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.key-search-wrap:hover {
+  border-color: var(--border-hover);
 }
 
 .key-search-wrap:focus-within {
@@ -530,7 +557,7 @@ h4 {
   min-height: 0;
   overflow-y: auto;
   margin: 0 -6px;
-  padding: 0 6px;
+  padding: 2px 6px 12px;
 }
 
 .placeholder {
@@ -538,9 +565,9 @@ h4 {
   border-radius: 8px;
   background: var(--bg-input);
   border: 1px dashed var(--border-strong);
-  font-size: 11px;
+  font-size: 11.5px;
   line-height: 1.55;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .placeholder p {
@@ -553,7 +580,7 @@ h4 {
   border: 1px solid var(--border);
   padding: 0 4px;
   border-radius: 4px;
-  color: var(--fg-dim);
+  color: var(--fg);
 }
 
 .facet {
@@ -595,6 +622,7 @@ h4 {
   flex: 1;
   font-family: var(--mono);
   font-size: 11.5px;
+  line-height: 1.4;
   font-weight: 500;
   color: var(--tok-key);
   overflow: hidden;
@@ -602,7 +630,11 @@ h4 {
 }
 
 .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  height: 16px;
   background: var(--accent-dim);
   border: 1px solid var(--accent-border);
   color: var(--accent);
@@ -623,7 +655,7 @@ h4 {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2.5px 6px;
+  padding: 3px 6px;
   border-radius: 5px;
   cursor: pointer;
   font-size: 11px;
@@ -646,10 +678,6 @@ h4 {
 .values input {
   width: 13px;
   height: 13px;
-  margin: 0;
-  accent-color: var(--accent);
-  flex: none;
-  cursor: pointer;
 }
 
 .val {

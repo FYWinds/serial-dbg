@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import SignalPanel from './SignalPanel.vue'
 import { describePort } from '../serial/SerialConnection'
 import {
@@ -44,6 +44,8 @@ const retrying = computed(() => props.state === 'reconnecting')
 const busy = computed(
   () => props.state === 'connecting' || props.state === 'disconnecting',
 )
+/** Lock transport/port settings while connected, transitioning, or retrying. */
+const locked = computed(() => connected.value || busy.value || retrying.value)
 /** While retrying, the primary action is to call it off. */
 const showStop = computed(() => connected.value || retrying.value)
 
@@ -67,9 +69,28 @@ const framingSummary = computed(() => {
 })
 
 const framingOpen = ref(false)
+const framingAlignRight = ref(false)
 const framingRef = ref<HTMLElement | null>(null)
 
-function onDocPointerDown(e: MouseEvent): void {
+watch(locked, (isLocked) => {
+  if (isLocked) framingOpen.value = false
+})
+
+function toggleFraming(): void {
+  if (framingOpen.value) {
+    framingOpen.value = false
+    return
+  }
+  const rect = framingRef.value?.getBoundingClientRect()
+  framingAlignRight.value = rect ? rect.left + 252 > window.innerWidth - 12 : false
+  framingOpen.value = true
+}
+
+function onWsEnter(): void {
+  if (!locked.value && webSocketUrl.value.trim()) emit('connect')
+}
+
+function onDocPointerDown(e: PointerEvent): void {
   if (!framingOpen.value) return
   if (framingRef.value && !framingRef.value.contains(e.target as Node)) {
     framingOpen.value = false
@@ -77,16 +98,19 @@ function onDocPointerDown(e: MouseEvent): void {
 }
 
 function onDocKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && framingOpen.value) framingOpen.value = false
+  if (e.key === 'Escape' && framingOpen.value) {
+    e.stopPropagation()
+    framingOpen.value = false
+  }
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('pointerdown', onDocPointerDown)
   document.addEventListener('keydown', onDocKeydown)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
 })
 </script>
@@ -121,7 +145,8 @@ onBeforeUnmount(() => {
         type="button"
         class="seg-btn"
         :class="{ active: transport === 'serial' }"
-        :disabled="connected || busy"
+        :disabled="locked"
+        :aria-pressed="transport === 'serial'"
         title="Web Serial (USB / UART)"
         @click="transport = 'serial'"
       >
@@ -134,7 +159,8 @@ onBeforeUnmount(() => {
         type="button"
         class="seg-btn"
         :class="{ active: transport === 'websocket' }"
-        :disabled="connected || busy"
+        :disabled="locked"
+        :aria-pressed="transport === 'websocket'"
         title="WebSocket stream"
         @click="transport = 'websocket'"
       >
@@ -155,8 +181,9 @@ onBeforeUnmount(() => {
       <div class="control-group">
         <select
           class="port-select"
+          aria-label="Serial port"
           :value="selectedIndex"
-          :disabled="connected || busy || !ports.length"
+          :disabled="locked || !ports.length"
           :title="ports.length ? 'Authorised ports' : 'No port authorised yet'"
           @change="emit('select-port', Number(($event.target as HTMLSelectElement).value))"
         >
@@ -169,7 +196,7 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="pick-btn"
-          :disabled="connected || busy || !supported"
+          :disabled="locked || !supported"
           title="Open browser serial port picker"
           @click="emit('pick-port')"
         >
@@ -184,7 +211,8 @@ onBeforeUnmount(() => {
         <select
           v-model.number="config.baudRate"
           class="baud"
-          :disabled="connected || busy"
+          aria-label="Baud rate"
+          :disabled="locked"
           title="Baud rate (bps)"
         >
           <option v-for="b in BAUD_RATES" :key="b" :value="b">{{ b }}</option>
@@ -195,9 +223,11 @@ onBeforeUnmount(() => {
             type="button"
             class="framing-btn"
             :class="{ open: framingOpen }"
-            :disabled="connected || busy"
+            :disabled="locked"
+            :aria-expanded="framingOpen"
+            aria-haspopup="dialog"
             title="Serial framing & flow control"
-            @click="framingOpen = !framingOpen"
+            @click="toggleFraming"
           >
             <span class="mono">{{ framingSummary }}</span>
             <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -205,19 +235,26 @@ onBeforeUnmount(() => {
             </svg>
           </button>
 
-          <div v-if="framingOpen" class="framing-popover" @click.stop>
+          <div
+            v-if="framingOpen"
+            class="framing-popover"
+            :class="{ 'align-right': framingAlignRight }"
+            role="dialog"
+            aria-label="Serial framing settings"
+            @click.stop
+          >
             <div class="pop-title">Serial Framing</div>
             <div class="pop-grid">
               <label class="pop-field">
                 <span>Data bits</span>
-                <select v-model.number="config.dataBits" :disabled="connected || busy">
+                <select v-model.number="config.dataBits" :disabled="locked">
                   <option :value="8">8 bits</option>
                   <option :value="7">7 bits</option>
                 </select>
               </label>
               <label class="pop-field">
                 <span>Parity</span>
-                <select v-model="config.parity" :disabled="connected || busy">
+                <select v-model="config.parity" :disabled="locked">
                   <option value="none">None</option>
                   <option value="even">Even</option>
                   <option value="odd">Odd</option>
@@ -225,14 +262,14 @@ onBeforeUnmount(() => {
               </label>
               <label class="pop-field">
                 <span>Stop bits</span>
-                <select v-model.number="config.stopBits" :disabled="connected || busy">
+                <select v-model.number="config.stopBits" :disabled="locked">
                   <option :value="1">1 bit</option>
                   <option :value="2">2 bits</option>
                 </select>
               </label>
               <label class="pop-field">
                 <span>Flow control</span>
-                <select v-model="config.flowControl" :disabled="connected || busy">
+                <select v-model="config.flowControl" :disabled="locked">
                   <option value="none">None</option>
                   <option value="hardware">RTS / CTS</option>
                 </select>
@@ -251,7 +288,7 @@ onBeforeUnmount(() => {
       />
     </template>
 
-    <div v-else class="ws-field">
+    <div v-else class="ws-field" :class="{ disabled: locked }">
       <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
         <path d="M6.5 9.5a3.5 3.5 0 0 0 5 0l1.5-1.5a3.5 3.5 0 0 0-5-5L7 4M9.5 6.5a3.5 3.5 0 0 0-5 0L3 8a3.5 3.5 0 0 0 5 5l1-1" stroke-linecap="round" />
       </svg>
@@ -263,8 +300,8 @@ onBeforeUnmount(() => {
         spellcheck="false"
         aria-label="WebSocket URL"
         placeholder="ws://127.0.0.1:4523"
-        :disabled="connected || busy"
-        @keydown.enter="emit('connect')"
+        :disabled="locked"
+        @keydown.enter="onWsEnter"
       />
     </div>
 
@@ -277,6 +314,7 @@ onBeforeUnmount(() => {
         <select
           v-model.number="reconnectInterval"
           class="interval"
+          aria-label="Auto-reconnect interval"
           :disabled="!autoReconnect"
           title="Retry interval"
         >
@@ -317,6 +355,7 @@ onBeforeUnmount(() => {
         type="button"
         class="icon-btn"
         :title="theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
+        :aria-label="theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'"
         @click="emit('toggle-theme')"
       >
         <svg
@@ -383,7 +422,6 @@ onBeforeUnmount(() => {
   width: 22px;
   height: 22px;
   flex: none;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25));
 }
 
 .name {
@@ -440,6 +478,14 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border-strong);
 }
 
+.seg-btn.active:hover:not(:disabled) {
+  background: var(--bg-elevated);
+}
+
+.seg-btn.active:focus-visible {
+  box-shadow: var(--accent-glow), inset 0 0 0 1px var(--accent);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -466,7 +512,7 @@ onBeforeUnmount(() => {
 .status-pill .detail {
   font-family: var(--mono);
   font-size: 10px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .status-pill.connected {
@@ -483,6 +529,7 @@ onBeforeUnmount(() => {
 .status-pill.connecting,
 .status-pill.disconnecting,
 .status-pill.reconnecting {
+  background: var(--warn-dim);
   border-color: color-mix(in srgb, var(--level-warn) 38%, transparent);
   color: var(--level-warn);
 }
@@ -504,13 +551,6 @@ onBeforeUnmount(() => {
   background: var(--danger);
 }
 
-@keyframes pulse {
-  50% {
-    opacity: 0.28;
-    transform: scale(0.85);
-  }
-}
-
 .control-group {
   display: inline-flex;
   align-items: center;
@@ -518,7 +558,7 @@ onBeforeUnmount(() => {
 }
 
 .port-select {
-  max-width: 112px;
+  max-width: 152px;
   font-family: var(--mono);
   font-size: 11px;
   padding-left: 7px;
@@ -554,7 +594,8 @@ onBeforeUnmount(() => {
 }
 
 .framing-btn.open {
-  border-color: var(--accent);
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
 }
 
 .framing-btn.open .chev {
@@ -567,6 +608,7 @@ onBeforeUnmount(() => {
   left: 0;
   z-index: 30;
   width: 244px;
+  max-width: calc(100vw - 24px);
   padding: 12px;
   background: var(--bg-popover);
   border: 1px solid var(--border-strong);
@@ -575,12 +617,17 @@ onBeforeUnmount(() => {
   animation: pop-in 0.12s ease-out;
 }
 
+.framing-popover.align-right {
+  left: auto;
+  right: 0;
+}
+
 .pop-title {
   font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   margin-bottom: 10px;
 }
 
@@ -612,6 +659,8 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 1 1 240px;
+  max-width: 440px;
   height: 30px;
   padding: 0 9px;
   background: var(--bg-input);
@@ -619,8 +668,12 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   color: var(--fg-faint);
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.ws-field:hover:not(.disabled) {
+  border-color: var(--border-hover);
 }
 
 .ws-field:focus-within {
@@ -628,8 +681,18 @@ onBeforeUnmount(() => {
   box-shadow: var(--accent-glow);
 }
 
+.ws-field.disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ws-field.disabled .ws-endpoint {
+  opacity: 1;
+}
+
 .ws-endpoint {
-  width: min(290px, 38vw);
+  flex: 1;
+  width: 100%;
   height: 28px;
   padding: 0;
   border: none;
@@ -658,12 +721,24 @@ onBeforeUnmount(() => {
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.auto-group:hover {
+  border-color: var(--border-hover);
+}
+
+.auto-group:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--accent-glow);
 }
 
 .auto {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 11px;
   color: var(--fg-dim);
   cursor: pointer;
@@ -673,9 +748,6 @@ onBeforeUnmount(() => {
 .auto input {
   width: 13px;
   height: 13px;
-  margin: 0;
-  accent-color: var(--accent);
-  cursor: pointer;
 }
 
 .interval {
@@ -717,9 +789,10 @@ onBeforeUnmount(() => {
   color: var(--fg-dim);
   text-decoration: none;
   transition:
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    color 0.14s ease;
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease;
 }
 
 .icon-link:hover {
@@ -728,14 +801,9 @@ onBeforeUnmount(() => {
   color: var(--fg);
 }
 
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+.icon-link:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--accent-glow);
 }
 </style>

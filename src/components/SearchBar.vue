@@ -1,63 +1,107 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { LogStore } from '../log/store'
+import { MOD_KEY } from '../utils/platform'
 
 const props = defineProps<{ store: LogStore }>()
 
 const input = ref<HTMLInputElement | null>(null)
-const draft = ref('')
-const excludeDraft = ref('')
+const excludeInput = ref<HTMLInputElement | null>(null)
+const draft = ref(props.store.search.query)
+const excludeDraft = ref(props.store.excludeQuery.value)
 
 let searchDebounce: number | null = null
 let excludeDebounce: number | null = null
 
+function cancelSearchDebounce(): void {
+  if (searchDebounce !== null) {
+    clearTimeout(searchDebounce)
+    searchDebounce = null
+  }
+}
+
+function cancelExcludeDebounce(): void {
+  if (excludeDebounce !== null) {
+    clearTimeout(excludeDebounce)
+    excludeDebounce = null
+  }
+}
+
 // Typing re-scans every line, so hold off until the user pauses.
 watch(draft, (value) => {
-  if (searchDebounce !== null) clearTimeout(searchDebounce)
+  cancelSearchDebounce()
+  if (value === props.store.search.query) return
   searchDebounce = window.setTimeout(() => {
+    searchDebounce = null
     props.store.search.query = value
     props.store.activeMatchIndex.value = 0
   }, 120)
 })
 
 watch(excludeDraft, (value) => {
-  if (excludeDebounce !== null) clearTimeout(excludeDebounce)
+  cancelExcludeDebounce()
+  if (value === props.store.excludeQuery.value) return
   excludeDebounce = window.setTimeout(() => {
+    excludeDebounce = null
     props.store.excludeQuery.value = value
   }, 120)
 })
 
-const matchCount = computed(() => props.store.matchIds.value.length)
-
-const position = computed(() =>
-  matchCount.value
-    ? `${props.store.activeMatchIndex.value + 1} / ${matchCount.value}`
-    : props.store.search.query
-      ? '0 / 0'
-      : '',
+// Keep local inputs in sync when filters are reset externally.
+watch(
+  () => props.store.search.query,
+  (value) => {
+    cancelSearchDebounce()
+    if (draft.value !== value) draft.value = value
+  },
 )
 
-/** A regex that does not parse yet should look wrong, not silently match all. */
-const regexInvalid = computed(() => {
-  if (!props.store.search.regex || !props.store.search.query) return false
+watch(
+  () => props.store.excludeQuery.value,
+  (value) => {
+    cancelExcludeDebounce()
+    if (excludeDraft.value !== value) excludeDraft.value = value
+  },
+)
+
+const matchCount = computed(() => props.store.matchIds.value.length)
+
+function checkRegexError(pattern: string): string | null {
+  if (!props.store.search.regex || !pattern) return null
   try {
-    new RegExp(props.store.search.query)
-    return false
-  } catch {
-    return true
+    new RegExp(pattern)
+    return null
+  } catch (err) {
+    return err instanceof Error ? err.message : 'Invalid regular expression'
   }
-})
+}
+
+/** A regex that does not parse yet should explain why, not silently look like 0 hits. */
+const regexError = computed(() => checkRegexError(draft.value))
+const excludeRegexError = computed(() => checkRegexError(excludeDraft.value))
+
+const position = computed(() =>
+  regexError.value
+    ? ''
+    : matchCount.value
+      ? `${props.store.activeMatchIndex.value + 1} / ${matchCount.value}`
+      : props.store.search.query
+        ? '0 / 0'
+        : '',
+)
 
 function step(delta: 1 | -1): void {
   props.store.stepMatch(delta)
 }
 
 function clear(): void {
+  cancelSearchDebounce()
   draft.value = ''
   props.store.search.query = ''
 }
 
 function clearExclude(): void {
+  cancelExcludeDebounce()
   excludeDraft.value = ''
   props.store.excludeQuery.value = ''
 }
@@ -72,8 +116,15 @@ function onKeydown(e: KeyboardEvent): void {
   }
 }
 
+function onExcludeKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Escape') {
+    clearExclude()
+    excludeInput.value?.blur()
+  }
+}
+
 function onGlobalKey(e: KeyboardEvent): void {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault()
     input.value?.focus()
     input.value?.select()
@@ -83,14 +134,14 @@ function onGlobalKey(e: KeyboardEvent): void {
 onMounted(() => window.addEventListener('keydown', onGlobalKey))
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKey)
-  if (searchDebounce !== null) clearTimeout(searchDebounce)
-  if (excludeDebounce !== null) clearTimeout(excludeDebounce)
+  cancelSearchDebounce()
+  cancelExcludeDebounce()
 })
 </script>
 
 <template>
   <div class="search-bar">
-    <div class="field" :class="{ invalid: regexInvalid }">
+    <div class="field" :class="{ invalid: Boolean(regexError) }">
       <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
         <circle cx="7.25" cy="7.25" r="4.5" />
         <path d="m10.7 10.7 3 3" stroke-linecap="round" />
@@ -99,7 +150,8 @@ onBeforeUnmount(() => {
         ref="input"
         v-model="draft"
         type="text"
-        placeholder="Search logs… (⌘F)"
+        aria-label="Search logs"
+        :placeholder="`Search logs… (${MOD_KEY}F)`"
         spellcheck="false"
         @keydown="onKeydown"
       />
@@ -107,6 +159,7 @@ onBeforeUnmount(() => {
         v-if="draft"
         type="button"
         class="clear-btn"
+        aria-label="Clear search"
         title="Clear search (Esc)"
         @click="clear"
       >
@@ -114,12 +167,18 @@ onBeforeUnmount(() => {
           <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" stroke-linecap="round" />
         </svg>
       </button>
-      <span v-if="position" class="count" :class="{ zero: !matchCount }">{{ position }}</span>
+      <span v-if="regexError" class="count invalid-badge" :title="regexError">
+        Invalid regex
+      </span>
+      <span v-else-if="position" class="count" :class="{ zero: !matchCount }">
+        {{ position }}
+      </span>
       <div class="chips">
         <button
           type="button"
           class="chip"
           :class="{ on: store.search.caseSensitive }"
+          :aria-pressed="store.search.caseSensitive"
           title="Match case"
           @click="store.search.caseSensitive = !store.search.caseSensitive"
         >
@@ -129,6 +188,7 @@ onBeforeUnmount(() => {
           type="button"
           class="chip"
           :class="{ on: store.search.wholeWord }"
+          :aria-pressed="store.search.wholeWord"
           title="Whole word"
           @click="store.search.wholeWord = !store.search.wholeWord"
         >
@@ -138,6 +198,7 @@ onBeforeUnmount(() => {
           type="button"
           class="chip"
           :class="{ on: store.search.regex }"
+          :aria-pressed="store.search.regex"
           title="Regular expression"
           @click="store.search.regex = !store.search.regex"
         >
@@ -151,6 +212,7 @@ onBeforeUnmount(() => {
         type="button"
         class="nav-btn"
         :disabled="!matchCount"
+        aria-label="Previous match"
         title="Previous match (Shift+Enter)"
         @click="step(-1)"
       >
@@ -162,6 +224,7 @@ onBeforeUnmount(() => {
         type="button"
         class="nav-btn"
         :disabled="!matchCount"
+        aria-label="Next match"
         title="Next match (Enter)"
         @click="step(1)"
       >
@@ -175,6 +238,7 @@ onBeforeUnmount(() => {
       type="button"
       class="pill-toggle"
       :class="{ on: store.search.filterMode }"
+      :aria-pressed="store.search.filterMode"
       title="Hide lines that do not match the search query"
       @click="store.search.filterMode = !store.search.filterMode"
     >
@@ -184,22 +248,30 @@ onBeforeUnmount(() => {
       Only matches
     </button>
 
-    <div class="field exclude">
+    <div
+      class="field exclude"
+      :class="{ invalid: Boolean(excludeRegexError) }"
+      :title="excludeRegexError ?? undefined"
+    >
       <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
         <circle cx="8" cy="8" r="5.25" />
         <path d="m4.4 11.6 7.2-7.2" stroke-linecap="round" />
       </svg>
       <input
+        ref="excludeInput"
         v-model="excludeDraft"
         type="text"
+        aria-label="Exclude lines matching pattern"
         placeholder="Exclude…"
         spellcheck="false"
+        @keydown="onExcludeKeydown"
       />
       <button
         v-if="excludeDraft"
         type="button"
         class="clear-btn"
-        title="Clear exclude filter"
+        aria-label="Clear exclude filter"
+        title="Clear exclude filter (Esc)"
         @click="clearExclude"
       >
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -214,25 +286,30 @@ onBeforeUnmount(() => {
 .search-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
-  flex: 1;
-  min-width: 440px;
+  flex: 1 1 360px;
+  min-width: 0;
 }
 
 .field {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex: 2 1 250px;
-  min-width: 230px;
+  flex: 2 1 210px;
+  min-width: 175px;
   height: 30px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 0 4px 0 8px;
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.field:hover {
+  border-color: var(--border-hover);
 }
 
 .field:focus-within {
@@ -240,13 +317,14 @@ onBeforeUnmount(() => {
   box-shadow: var(--accent-glow);
 }
 
-.field.invalid {
+.field.invalid,
+.field.invalid:focus-within {
   border-color: var(--danger);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .field.exclude {
-  flex: 0.7 1 135px;
+  flex: 0.7 1 125px;
   min-width: 96px;
 }
 
@@ -263,18 +341,12 @@ onBeforeUnmount(() => {
   border: none;
   background: none;
   padding: 0;
-  min-width: 84px;
+  min-width: 64px;
   font-size: 12px;
 }
 
 .field input:focus {
   box-shadow: none;
-}
-
-.shortcut {
-  flex: none;
-  pointer-events: none;
-  opacity: 0.7;
 }
 
 .clear-btn {
@@ -307,11 +379,19 @@ onBeforeUnmount(() => {
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--bg-elevated);
+  white-space: nowrap;
 }
 
-.count.zero {
+.count.zero,
+.count.invalid-badge {
   color: var(--danger-fg);
   background: var(--danger-bg);
+}
+
+.count.invalid-badge {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 500;
 }
 
 .chips {
@@ -329,7 +409,7 @@ onBeforeUnmount(() => {
   font-weight: 600;
   background: transparent;
   border: 1px solid transparent;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   border-radius: 4px;
 }
 
@@ -339,7 +419,8 @@ onBeforeUnmount(() => {
   color: var(--fg);
 }
 
-.chip.on {
+.chip.on,
+.chip.on:hover:not(:disabled) {
   background: var(--accent-dim);
   border-color: var(--accent-border);
   color: var(--accent);
@@ -351,6 +432,7 @@ onBeforeUnmount(() => {
 }
 
 .nav-btn {
+  position: relative;
   width: 28px;
   padding: 0;
   border-radius: 0;
@@ -359,11 +441,16 @@ onBeforeUnmount(() => {
 
 .nav-btn:first-child {
   border-radius: 6px 0 0 6px;
-  border-right: none;
 }
 
-.nav-btn:last-child {
+.nav-btn + .nav-btn {
+  margin-left: -1px;
   border-radius: 0 6px 6px 0;
+}
+
+.nav-btn:hover:not(:disabled),
+.nav-btn:focus-visible {
+  z-index: 1;
 }
 
 .nav-btn svg {
@@ -383,7 +470,8 @@ onBeforeUnmount(() => {
   height: 13px;
 }
 
-.pill-toggle.on {
+.pill-toggle.on,
+.pill-toggle.on:hover:not(:disabled) {
   background: var(--accent-dim);
   border-color: var(--accent-border);
   color: var(--accent);

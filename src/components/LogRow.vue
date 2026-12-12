@@ -11,6 +11,8 @@ const props = defineProps<{
   selected: boolean
 }>()
 
+const emit = defineEmits<{ select: [] }>()
+
 const spans = computed(() => highlight(props.entry.text, props.hits))
 
 const time = computed(() => {
@@ -35,6 +37,12 @@ const LEVEL_ABBR: Record<string, string> = {
   <div
     class="row"
     :class="[`src-${entry.source}`, `lvl-${entry.level}`, { selected }]"
+    role="button"
+    tabindex="0"
+    :aria-selected="selected"
+    @click="emit('select')"
+    @keydown.enter="emit('select')"
+    @keydown.space.prevent="emit('select')"
   >
     <span v-if="showTime" class="gutter time">{{ time }}</span>
     <span v-if="showLevel" class="gutter level">
@@ -68,12 +76,14 @@ const LEVEL_ABBR: Record<string, string> = {
   display: flex;
   align-items: center;
   padding-right: 28px;
+  color: var(--fg);
   cursor: pointer;
   border-left: 2px solid transparent;
 }
 
-.row:hover {
-  background: var(--row-hover);
+.row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .row.lvl-warn {
@@ -89,7 +99,25 @@ const LEVEL_ABBR: Record<string, string> = {
   border-left-color: var(--level-fatal);
 }
 
-.row.selected {
+.row:hover {
+  background: var(--row-hover);
+}
+
+.row.lvl-warn:hover {
+  background: color-mix(in srgb, var(--level-warn) 10%, var(--bg));
+}
+
+.row.lvl-error:hover {
+  background: color-mix(in srgb, var(--level-error) 12%, var(--bg));
+}
+
+.row.lvl-fatal:hover {
+  background: color-mix(in srgb, var(--level-fatal) 18%, var(--bg));
+}
+
+/* Solid theme-tuned selection background avoids muddy color blending on WARN/ERROR rows. */
+.row.selected,
+.row.selected:hover {
   background: var(--row-selected);
   border-left-color: var(--accent);
 }
@@ -103,6 +131,15 @@ const LEVEL_ABBR: Record<string, string> = {
   height: 100%;
   display: inline-flex;
   align-items: center;
+  background: var(--bg);
+}
+
+.row:hover .gutter {
+  background: transparent;
+}
+
+.row.selected .gutter {
+  background: transparent;
 }
 
 .gutter.time {
@@ -112,11 +149,14 @@ const LEVEL_ABBR: Record<string, string> = {
 
 .gutter.level {
   padding: 0 6px;
-  margin-right: 10px;
 }
 
-.gutter.time:last-of-type {
-  margin-right: 10px;
+/* Consistent breathing room whether Time, Level, both, or neither are visible. */
+.gutter + .mark,
+.gutter + .text,
+.row > .mark:first-child,
+.row > .text:first-child {
+  margin-left: 10px;
 }
 
 .lvl-pill {
@@ -129,7 +169,7 @@ const LEVEL_ABBR: Record<string, string> = {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  background: color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, currentColor 13%, transparent);
 }
 
 .mark {
@@ -160,8 +200,7 @@ const LEVEL_ABBR: Record<string, string> = {
 .src-tx .mark { color: var(--accent); }
 .src-sys .text { color: var(--fg-dim); font-style: italic; }
 
-/* Token colours */
-.t-plain { color: var(--fg); }
+/* Token colours — `.t-plain` intentionally inherits from `.text` so TX/SYS tints work. */
 .t-timestamp { color: var(--tok-timestamp); }
 
 /* The level word takes the colour of the line's own level, so `[ERROR]`

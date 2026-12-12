@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ExportFormat } from '../log/export'
+import { MOD_KEY } from '../utils/platform'
 
 const props = defineProps<{
   visibleCount: number
@@ -17,14 +18,31 @@ const emit = defineEmits<{
   'update:showLevel': [value: boolean]
 }>()
 
-/** Transient "Copied!" confirmation on the button itself. */
+/** Transient "Copied" confirmation on the button itself. */
 const copied = ref(false)
 const openMenu = ref<'copy' | 'download' | null>(null)
+const alignLeft = ref(false)
 const root = ref<HTMLElement | null>(null)
+const copyRef = ref<HTMLElement | null>(null)
+const downloadRef = ref<HTMLElement | null>(null)
 let copiedTimer: number | null = null
 
+watch(
+  () => props.totalCount,
+  (n) => {
+    if (!n) openMenu.value = null
+  },
+)
+
 function toggleMenu(menu: 'copy' | 'download'): void {
-  openMenu.value = openMenu.value === menu ? null : menu
+  if (openMenu.value === menu) {
+    openMenu.value = null
+    return
+  }
+  const el = menu === 'copy' ? copyRef.value : downloadRef.value
+  const rect = el?.getBoundingClientRect()
+  alignLeft.value = rect ? rect.right < 236 : false
+  openMenu.value = menu
 }
 
 function copy(scope: 'visible' | 'all'): void {
@@ -40,7 +58,7 @@ function download(format: ExportFormat, scope: 'visible' | 'all'): void {
   openMenu.value = null
 }
 
-function onDocPointerDown(e: MouseEvent): void {
+function onDocPointerDown(e: PointerEvent): void {
   if (!openMenu.value) return
   if (root.value && !root.value.contains(e.target as Node)) {
     openMenu.value = null
@@ -48,16 +66,19 @@ function onDocPointerDown(e: MouseEvent): void {
 }
 
 function onDocKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape' && openMenu.value) openMenu.value = null
+  if (e.key === 'Escape' && openMenu.value) {
+    e.stopPropagation()
+    openMenu.value = null
+  }
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocPointerDown)
+  document.addEventListener('pointerdown', onDocPointerDown)
   document.addEventListener('keydown', onDocKeydown)
 })
 
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocPointerDown)
+  document.removeEventListener('pointerdown', onDocPointerDown)
   document.removeEventListener('keydown', onDocKeydown)
   if (copiedTimer !== null) clearTimeout(copiedTimer)
 })
@@ -72,6 +93,7 @@ const filtered = () => props.visibleCount !== props.totalCount
         type="button"
         class="col-btn"
         :class="{ on: showTime }"
+        :aria-pressed="showTime"
         title="Show receive timestamps"
         @click="emit('update:showTime', !showTime)"
       >
@@ -85,6 +107,7 @@ const filtered = () => props.visibleCount !== props.totalCount
         type="button"
         class="col-btn"
         :class="{ on: showLevel }"
+        :aria-pressed="showLevel"
         title="Show detected level column"
         @click="emit('update:showLevel', !showLevel)"
       >
@@ -97,11 +120,14 @@ const filtered = () => props.visibleCount !== props.totalCount
 
     <span class="sep" />
 
-    <div class="menu">
+    <div ref="copyRef" class="menu">
       <button
         type="button"
         class="menu-trigger"
         :class="{ done: copied, open: openMenu === 'copy' }"
+        :disabled="!totalCount"
+        :aria-expanded="openMenu === 'copy'"
+        aria-haspopup="menu"
         @click="toggleMenu('copy')"
       >
         <svg
@@ -131,15 +157,15 @@ const filtered = () => props.visibleCount !== props.totalCount
         </svg>
       </button>
 
-      <ul v-if="openMenu === 'copy'" class="dropdown">
+      <ul v-if="openMenu === 'copy'" class="dropdown" :class="{ 'align-left': alignLeft }" role="menu">
         <li>
-          <button type="button" @click="copy('visible')">
+          <button type="button" role="menuitem" :disabled="!visibleCount" @click="copy('visible')">
             <span>Copy filtered</span>
             <span class="n">{{ visibleCount.toLocaleString() }}</span>
           </button>
         </li>
         <li>
-          <button type="button" @click="copy('all')">
+          <button type="button" role="menuitem" @click="copy('all')">
             <span>Copy all</span>
             <span class="n">{{ totalCount.toLocaleString() }}</span>
           </button>
@@ -147,11 +173,14 @@ const filtered = () => props.visibleCount !== props.totalCount
       </ul>
     </div>
 
-    <div class="menu">
+    <div ref="downloadRef" class="menu">
       <button
         type="button"
         class="menu-trigger"
         :class="{ open: openMenu === 'download' }"
+        :disabled="!totalCount"
+        :aria-expanded="openMenu === 'download'"
+        aria-haspopup="menu"
         @click="toggleMenu('download')"
       >
         <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -163,40 +192,43 @@ const filtered = () => props.visibleCount !== props.totalCount
         </svg>
       </button>
 
-      <ul v-if="openMenu === 'download'" class="dropdown">
+      <ul v-if="openMenu === 'download'" class="dropdown" :class="{ 'align-left': alignLeft }" role="menu">
         <li class="head">
-          {{ filtered() ? 'Filtered' : 'All' }} · {{ visibleCount.toLocaleString() }} lines
+          {{ filtered() ? 'Filtered' : 'All' }} · {{ visibleCount.toLocaleString() }}
+          {{ visibleCount === 1 ? 'line' : 'lines' }}
         </li>
         <li>
-          <button type="button" @click="download('text', 'visible')">
+          <button type="button" role="menuitem" :disabled="!visibleCount" @click="download('text', 'visible')">
             <span>Text</span><span class="ext">.log</span>
           </button>
         </li>
         <li>
-          <button type="button" @click="download('json', 'visible')">
+          <button type="button" role="menuitem" :disabled="!visibleCount" @click="download('json', 'visible')">
             <span>JSON (parsed fields)</span><span class="ext">.json</span>
           </button>
         </li>
         <li>
-          <button type="button" @click="download('csv', 'visible')">
+          <button type="button" role="menuitem" :disabled="!visibleCount" @click="download('csv', 'visible')">
             <span>CSV table</span><span class="ext">.csv</span>
           </button>
         </li>
         <li>
-          <button type="button" @click="download('raw', 'visible')">
+          <button type="button" role="menuitem" :disabled="!visibleCount" @click="download('raw', 'visible')">
             <span>Raw (ANSI preserved)</span><span class="ext">.raw</span>
           </button>
         </li>
         <template v-if="filtered()">
           <li class="divider" />
-          <li class="head">All · {{ totalCount.toLocaleString() }} lines</li>
+          <li class="head">
+            All · {{ totalCount.toLocaleString() }} {{ totalCount === 1 ? 'line' : 'lines' }}
+          </li>
           <li>
-            <button type="button" @click="download('text', 'all')">
+            <button type="button" role="menuitem" @click="download('text', 'all')">
               <span>All as Text</span><span class="ext">.log</span>
             </button>
           </li>
           <li>
-            <button type="button" @click="download('json', 'all')">
+            <button type="button" role="menuitem" @click="download('json', 'all')">
               <span>All as JSON</span><span class="ext">.json</span>
             </button>
           </li>
@@ -208,7 +240,7 @@ const filtered = () => props.visibleCount !== props.totalCount
       type="button"
       class="danger clear-btn"
       :disabled="!totalCount"
-      title="Clear all log lines (⌘K / Ctrl+K)"
+      :title="`Clear all log lines (${MOD_KEY}K)`"
       @click="emit('clear')"
     >
       <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
@@ -240,8 +272,13 @@ const filtered = () => props.visibleCount !== props.totalCount
 .chev {
   width: 11px;
   height: 11px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   transition: transform 0.14s ease;
+}
+
+.menu-trigger.open {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
 }
 
 .menu-trigger.open .chev {
@@ -264,7 +301,7 @@ const filtered = () => props.visibleCount !== props.totalCount
   border: none;
   border-radius: 5px;
   background: transparent;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
   font-size: 11.5px;
 }
 
@@ -277,6 +314,14 @@ const filtered = () => props.visibleCount !== props.totalCount
   background: var(--bg-elevated);
   color: var(--fg);
   box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--border-strong);
+}
+
+.col-btn.on:hover {
+  background: var(--bg-elevated);
+}
+
+.col-btn.on:focus-visible {
+  box-shadow: var(--accent-glow), inset 0 0 0 1px var(--accent);
 }
 
 .sep {
@@ -302,6 +347,7 @@ const filtered = () => props.visibleCount !== props.totalCount
   right: 0;
   z-index: 30;
   min-width: 224px;
+  max-width: calc(100vw - 24px);
   margin: 0;
   padding: 5px;
   list-style: none;
@@ -312,13 +358,18 @@ const filtered = () => props.visibleCount !== props.totalCount
   animation: pop-in 0.12s ease-out;
 }
 
+.dropdown.align-left {
+  right: auto;
+  left: 0;
+}
+
 .dropdown li.head {
   padding: 5px 8px 4px;
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .dropdown li.divider {
@@ -343,7 +394,7 @@ const filtered = () => props.visibleCount !== props.totalCount
   font-weight: 400;
 }
 
-.dropdown li button:hover {
+.dropdown li button:hover:not(:disabled) {
   background: var(--accent-dim);
   color: var(--fg);
 }
@@ -351,24 +402,13 @@ const filtered = () => props.visibleCount !== props.totalCount
 .n,
 .ext {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
-.dropdown li button:hover .n,
-.dropdown li button:hover .ext {
+.dropdown li button:hover:not(:disabled) .n,
+.dropdown li button:hover:not(:disabled) .ext {
   color: var(--accent);
-}
-
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 </style>

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import LogRow from './LogRow.vue'
 import type { HitRange } from '../log/highlight'
 import type { LogEntry } from '../types'
+import { ALT_KEY, MOD_KEY } from '../utils/platform'
 
 const props = defineProps<{
   entries: readonly LogEntry[]
@@ -31,6 +32,8 @@ const scrollTop = ref(0)
 const viewportHeight = ref(600)
 /** Tail-following: stays on while the view is pinned to the bottom. */
 const following = ref(true)
+/** Only show the floating "Follow tail" button when content actually overflows. */
+const canScroll = ref(false)
 
 const total = computed(() => props.entries.length)
 const totalHeight = computed(() => total.value * ROW_HEIGHT)
@@ -49,23 +52,29 @@ const endIndex = computed(() =>
 const window_ = computed(() => props.entries.slice(startIndex.value, endIndex.value))
 const offsetY = computed(() => startIndex.value * ROW_HEIGHT)
 
-function onScroll(): void {
+function updateScrollState(): void {
   const el = viewport.value
   if (!el) return
   scrollTop.value = el.scrollTop
+  const overflow = el.scrollHeight > el.clientHeight + 4
+  canScroll.value = overflow
   // 2px of slack: subpixel layout means scrollTop rarely hits the exact bottom.
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 2
+  const atBottom = !overflow || el.scrollHeight - el.scrollTop - el.clientHeight < 2
   if (atBottom !== following.value) {
     following.value = atBottom
     emit('follow-change', atBottom)
   }
 }
 
+function onScroll(): void {
+  updateScrollState()
+}
+
 function scrollToBottom(): void {
   const el = viewport.value
   if (!el) return
   el.scrollTop = el.scrollHeight
-  scrollTop.value = el.scrollTop
+  updateScrollState()
 }
 
 function enableFollow(): void {
@@ -82,16 +91,17 @@ function scrollToId(id: number): void {
   if (!el) return
   const target = index * ROW_HEIGHT - el.clientHeight / 2 + ROW_HEIGHT / 2
   el.scrollTop = Math.max(0, target)
-  scrollTop.value = el.scrollTop
-  following.value = false
-  emit('follow-change', false)
+  updateScrollState()
 }
 
-// New lines arrived: stay pinned to the bottom if we were already there.
+// New lines arrived or filter narrowed: keep scroll state & tail-pin accurate.
 watch(
   () => props.entries.length,
   () => {
-    if (following.value) nextTick(scrollToBottom)
+    nextTick(() => {
+      if (following.value) scrollToBottom()
+      else updateScrollState()
+    })
   },
 )
 
@@ -108,9 +118,11 @@ onMounted(() => {
   const el = viewport.value
   if (!el) return
   viewportHeight.value = el.clientHeight
+  updateScrollState()
   observer = new ResizeObserver(() => {
     viewportHeight.value = el.clientHeight
     if (following.value) scrollToBottom()
+    else updateScrollState()
   })
   observer.observe(el)
 })
@@ -123,7 +135,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 <template>
   <div class="log-list">
     <div ref="viewport" class="viewport" @scroll.passive="onScroll">
-      <div class="sizer" :style="{ height: totalHeight + 'px' }">
+      <div v-if="total" class="sizer" :style="{ height: totalHeight + 'px' }">
         <div class="rows" :style="{ transform: `translateY(${offsetY}px)` }">
           <LogRow
             v-for="entry in window_"
@@ -133,12 +145,12 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
             :show-time="showTime"
             :show-level="showLevel"
             :selected="entry.id === selectedId"
-            @click="emit('select', entry)"
+            @select="emit('select', entry)"
           />
         </div>
       </div>
 
-      <div v-if="!total" class="empty">
+      <div v-else class="empty">
         <div v-if="!totalCount" class="empty-card">
           <div class="empty-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
@@ -163,9 +175,9 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
             </button>
           </div>
           <div class="shortcuts">
-            <span><kbd>⌘F</kbd> Search</span>
-            <span><kbd>⌘K</kbd> Clear</span>
-            <span><kbd>⌥</kbd> + Click level to isolate</span>
+            <span><kbd>{{ MOD_KEY }}F</kbd> Search</span>
+            <span><kbd>{{ MOD_KEY }}K</kbd> Clear</span>
+            <span><kbd>{{ ALT_KEY }}</kbd> + Click level to isolate</span>
             <span><kbd>Esc</kbd> Close detail</span>
           </div>
         </div>
@@ -189,7 +201,12 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
       </div>
     </div>
 
-    <button v-if="!following && total" type="button" class="primary follow-btn" @click="enableFollow">
+    <button
+      v-if="!following && total && canScroll"
+      type="button"
+      class="primary follow-btn"
+      @click="enableFollow"
+    >
       <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8">
         <path d="M8 3v9.5m0 0-3.5-3.5M8 12.5 11.5 9" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
@@ -214,9 +231,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 
 .sizer {
   position: relative;
-  /* Rows are `white-space: pre`, so the widest one defines the scroll width. */
   min-width: 100%;
-  width: max-content;
 }
 
 .rows {
@@ -229,23 +244,22 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 }
 
 .empty {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  min-height: 100%;
   display: flex;
-  align-items: center;
-  justify-content: center;
   padding: 24px;
 }
 
 .empty-card {
+  margin: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   max-width: 480px;
   padding: 28px 28px 24px;
-  border-radius: 14px;
-  background: var(--bg-panel);
+  border-radius: 12px;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-sm);
 }
@@ -256,7 +270,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
   justify-content: center;
   width: 44px;
   height: 44px;
-  border-radius: 11px;
+  border-radius: 10px;
   background: var(--accent-dim);
   border: 1px solid var(--accent-border);
   color: var(--accent);
@@ -264,7 +278,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 }
 
 .empty-icon.muted {
-  background: var(--bg-elevated);
+  background: var(--bg-panel);
   border-color: var(--border-strong);
   color: var(--fg-dim);
 }
@@ -296,6 +310,8 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 
 .empty-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
   margin-bottom: 18px;
 }
@@ -314,7 +330,7 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
   padding-top: 14px;
   border-top: 1px solid var(--border);
   font-size: 11px;
-  color: var(--fg-faint);
+  color: var(--fg-dim);
 }
 
 .shortcuts span {
@@ -325,11 +341,15 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
 
 .follow-btn {
   position: absolute;
-  right: 22px;
-  bottom: 16px;
-  height: 32px;
-  padding: 0 13px;
+  right: 18px;
+  bottom: 18px;
+  height: 30px;
+  padding: 0 12px;
   border-radius: 999px;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.38);
+  box-shadow: var(--shadow-float);
+}
+
+.follow-btn:focus-visible {
+  box-shadow: var(--shadow-float), var(--accent-glow);
 }
 </style>
