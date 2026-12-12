@@ -126,12 +126,12 @@ const INPUT_LINES: { key: keyof InputSignals; label: string; title: string }[] =
 .line.on {
   color: var(--ok);
   background: var(--ok-dim);
-  border-color: rgba(52, 211, 153, 0.36);
+  border-color: color-mix(in srgb, var(--ok) 36%, transparent);
 }
 
 .line.on .led {
   background: var(--ok);
-  box-shadow: 0 0 6px var(--ok);
+  box-shadow: 0 0 5px color-mix(in srgb, var(--ok) 75%, transparent);
 }
 
 .line.out {

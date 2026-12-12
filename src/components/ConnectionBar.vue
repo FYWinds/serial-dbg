@@ -95,33 +95,23 @@ onBeforeUnmount(() => {
   <header class="connection-bar">
     <div class="brand" title="serial-dbg — Web Serial & WebSocket Log Viewer">
       <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-        <rect width="28" height="28" rx="7" fill="url(#sb-bg)" />
+        <rect width="28" height="28" rx="7" fill="#18181a" />
         <rect
           x="0.6"
           y="0.6"
           width="26.8"
           height="26.8"
           rx="6.4"
-          stroke="currentColor"
+          stroke="#e7e5e0"
           stroke-opacity="0.16"
           stroke-width="1.2"
         />
-        <circle cx="6.5" cy="8" r="1.75" fill="#34d399" />
-        <rect x="10.5" y="6.75" width="12.5" height="2.5" rx="1.25" fill="url(#sb-bar)" />
-        <circle cx="6.5" cy="14" r="1.75" fill="#38bdf8" />
-        <rect x="10.5" y="12.75" width="9" height="2.5" rx="1.25" fill="#60a5fa" />
-        <circle cx="6.5" cy="20" r="1.75" fill="#fbbf24" />
-        <rect x="10.5" y="18.75" width="11" height="2.5" rx="1.25" fill="#fbbf24" fill-opacity="0.9" />
-        <defs>
-          <linearGradient id="sb-bg" x1="0" y1="0" x2="28" y2="28" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#1b2333" />
-            <stop offset="1" stop-color="#0d111a" />
-          </linearGradient>
-          <linearGradient id="sb-bar" x1="10.5" y1="8" x2="23" y2="8" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#34d399" />
-            <stop offset="1" stop-color="#38bdf8" />
-          </linearGradient>
-        </defs>
+        <circle cx="6.5" cy="8" r="1.75" fill="#76b587" />
+        <rect x="10.5" y="6.75" width="12.5" height="2.5" rx="1.25" fill="#52ad9e" />
+        <circle cx="6.5" cy="14" r="1.75" fill="#7ca3d1" />
+        <rect x="10.5" y="12.75" width="9" height="2.5" rx="1.25" fill="#e7e5e0" fill-opacity="0.82" />
+        <circle cx="6.5" cy="20" r="1.75" fill="#d9a44b" />
+        <rect x="10.5" y="18.75" width="11" height="2.5" rx="1.25" fill="#d9a44b" fill-opacity="0.9" />
       </svg>
       <span class="name">serial-dbg</span>
     </div>
@@ -481,19 +471,19 @@ onBeforeUnmount(() => {
 
 .status-pill.connected {
   background: var(--ok-dim);
-  border-color: rgba(52, 211, 153, 0.35);
+  border-color: color-mix(in srgb, var(--ok) 38%, transparent);
   color: var(--ok);
 }
 
 .status-pill.connected .dot {
   background: var(--ok);
-  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
 }
 
 .status-pill.connecting,
 .status-pill.disconnecting,
 .status-pill.reconnecting {
-  border-color: rgba(251, 191, 36, 0.35);
+  border-color: color-mix(in srgb, var(--level-warn) 38%, transparent);
   color: var(--level-warn);
 }
 

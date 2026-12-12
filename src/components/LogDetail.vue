@@ -195,7 +195,7 @@ header {
 
 .copy-btn.done {
   color: var(--ok);
-  border-color: rgba(52, 211, 153, 0.45);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   background: var(--ok-dim);
 }
 
@@ -234,9 +234,10 @@ header {
 
 .chip {
   display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
+  align-items: center;
+  gap: 3px;
   height: 24px;
+  line-height: 1;
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 500;

@@ -9,7 +9,7 @@ import LogDetail from './components/LogDetail.vue'
 import SendBar from './components/SendBar.vue'
 import SyncMenu from './components/SyncMenu.vue'
 import { createLogStore } from './log/store'
-import { SAMPLE_LOG_LINES } from './log/sampleLogs'
+import { loadSampleSession, loadStressSession } from './log/sampleLogs'
 import {
   copyToClipboard,
   deserialize,
@@ -88,7 +88,7 @@ watch(
   (next) => {
     document.documentElement.dataset.theme = next
     const meta = document.querySelector('meta[name="theme-color"]')
-    if (meta) meta.setAttribute('content', next === 'dark' ? '#0c0f15' : '#f8fafc')
+    if (meta) meta.setAttribute('content', next === 'dark' ? '#101011' : '#f2f0eb')
   },
   { immediate: true },
 )
@@ -261,8 +261,11 @@ function clearLog(): void {
 }
 
 function loadSampleLogs(): void {
-  store.appendSystem('Loaded sample embedded UART session')
-  store.append(SAMPLE_LOG_LINES, 'rx')
+  loadSampleSession(store)
+}
+
+function loadStressLogs(): void {
+  loadStressSession(store, 2500)
 }
 
 async function copy(scope: 'visible' | 'all'): Promise<void> {
@@ -566,8 +569,13 @@ let uptimeTimer: number | null = null
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKey)
   if (import.meta.env.DEV) {
-    // Handle for poking at the viewer from the console without a device attached.
-    ;(window as unknown as Record<string, unknown>).__uart3dbg = store
+    // Handles for poking at the viewer from DevTools without hardware attached.
+    const win = window as unknown as Record<string, unknown>
+    win.__uart3dbg = store
+    win.__uart3dbgSeed = {
+      sample: () => loadSampleSession(store),
+      stress: (count = 2500) => loadStressSession(store, count),
+    }
   }
   if (serialSupported) {
     await refreshPorts()
@@ -703,6 +711,7 @@ function formatBytes(n: number): string {
         :show-level="showLevel"
         @select="selectEntry"
         @load-sample="loadSampleLogs"
+        @load-stress="loadStressLogs"
         @reset-filters="store.resetFilters()"
       />
     </div>
@@ -897,7 +906,7 @@ function formatBytes(n: number): string {
 
 .status .status-pill:hover {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--primary-fg);
 }
 
 .status .spacer {

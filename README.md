@@ -11,7 +11,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178c6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-8-646cff?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
 
-**[Try it live at sdbg.fyw.fyi →](https://sdbg.fyw.fyi)** *(click **Load sample logs** to explore without a device attached)*
+**[Try it live at sdbg.fyw.fyi →](https://sdbg.fyw.fyi)** *(click **Load sample session** to explore without a device attached)*
 
 <br />
 

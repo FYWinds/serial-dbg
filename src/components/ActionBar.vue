@@ -292,7 +292,7 @@ const filtered = () => props.visibleCount !== props.totalCount
 
 .menu-trigger.done {
   color: var(--ok);
-  border-color: rgba(52, 211, 153, 0.45);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   background: var(--ok-dim);
 }
 

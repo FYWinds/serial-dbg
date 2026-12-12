@@ -18,6 +18,7 @@ const emit = defineEmits<{
   select: [entry: LogEntry]
   'follow-change': [following: boolean]
   'load-sample': []
+  'load-stress': []
   'reset-filters': []
 }>()
 
@@ -153,9 +154,12 @@ defineExpose({ scrollToBottom, scrollToId, enableFollow, following })
           <div class="empty-actions">
             <button type="button" class="primary" @click="emit('load-sample')">
               <svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M8 2.5 9.6 6l3.9.4-2.9 2.6.8 3.8L8 10.9 4.6 12.8l.8-3.8-2.9-2.6L6.4 6 8 2.5Z" stroke-linejoin="round" />
+                <path d="M5 3.5 12.5 8 5 12.5v-9Z" fill="currentColor" stroke-linejoin="round" />
               </svg>
-              Load sample logs
+              Load sample session
+            </button>
+            <button type="button" @click="emit('load-stress')">
+              Stress test (2.5k lines)
             </button>
           </div>
           <div class="shortcuts">

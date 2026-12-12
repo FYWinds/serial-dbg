@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
 
 .field.invalid {
   border-color: var(--danger);
-  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.16);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .field.exclude {

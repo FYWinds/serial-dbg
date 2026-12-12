@@ -192,7 +192,7 @@ onBeforeUnmount(() => {
         line{{ lastPull.lines === 1 ? '' : 's' }} at {{ pulledAt }}
       </p>
 
-      <a v-if="pageUrl" class="open" :href="pageUrl" target="_blank" rel="noopener noreferrer">
+      <a v-if="pageUrl" class="open-doc" :href="pageUrl" target="_blank" rel="noopener noreferrer">
         Open document
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6">
           <path d="M6 3.5h6.5V10M12.5 3.5 6 10" stroke-linecap="round" stroke-linejoin="round" />
@@ -226,12 +226,17 @@ onBeforeUnmount(() => {
   transition: transform 0.14s ease;
 }
 
+.sync-trigger.open {
+  border-color: var(--accent-border);
+  background: var(--bg-hover);
+}
+
 .sync-trigger.open .chev {
   transform: rotate(180deg);
 }
 
 .sync-trigger.connected {
-  border-color: rgba(52, 211, 153, 0.45);
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
   background: var(--ok-dim);
   color: var(--ok);
 }
@@ -305,7 +310,7 @@ onBeforeUnmount(() => {
 .state-badge.connected {
   color: var(--ok);
   background: var(--ok-dim);
-  border-color: rgba(52, 211, 153, 0.35);
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
 }
 
 .state-badge.error {
@@ -454,11 +459,11 @@ onBeforeUnmount(() => {
 
 .status.ok {
   background: var(--ok-dim);
-  border-color: rgba(52, 211, 153, 0.3);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
   color: var(--ok);
 }
 
-.open {
+.open-doc {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -469,12 +474,12 @@ onBeforeUnmount(() => {
   text-decoration: none;
 }
 
-.open svg {
+.open-doc svg {
   width: 12px;
   height: 12px;
 }
 
-.open:hover {
+.open-doc:hover {
   text-decoration: underline;
 }
 
